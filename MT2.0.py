@@ -247,7 +247,27 @@ def draw_current_distance(screen, x, y, value, label, font, color=(50,255,50), b
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
     pygame.draw.rect(screen, bg_color,(x,y,text_width,text_height))
-    screen.blit(rendered_text,(x,y))    
+    screen.blit(rendered_text,(x,y))
+    
+def draw_datetime(surface, x, y, font, color=(255, 255, 255), bg_color=(0,0,0)):
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rendered_text = font.render(current_time, True, color, bg_color)
+    text_width = rendered_text.get_width()
+    text_height = rendered_text.get_height()
+    pygame.draw.rect(surface, bg_color, (x,y,text_width,text_height))
+    surface.blit(rendered_text,(x,y))
+    
+def draw_data_angle(screen, x, y, value, label, font, color=(50,255,50), bg_color=(0,0,0)):
+    if value is None:
+        display_text = "--"
+    else:
+        display_text = value
+    text = f"{label}: {display_text:}"
+    rendered_text = font.render(text, True, color,bg_color)
+    text_width = rendered_text.get_width()
+    text_height = rendered_text.get_height()
+    pygame.draw.rect(screen, bg_color,(x,y,text_width,text_height))
+    screen.blit(rendered_text,(x,y))
 # Завантаження останньої позиції прицілу
 def load_reticle_position():
     try:
@@ -713,10 +733,12 @@ async def main_loop():
                 print("reticle_x",reticle_x)
                 print("reticle_y",reticle_y)
     # Курси та азимут
-                draw_course(screen, azimuth, screen_size[0])
-                draw_azimuth(screen, course, screen_size[0], screen_size[1])
-                draw_current_distance(screen,screen.get_width()//11.2,screen.get_height()//7.2,measured_distance,"Дистанція",pygame.font.SysFont("Arial", 35))
-        
+                #draw_course(screen, azimuth, screen_size[0])
+                #draw_azimuth(screen, course, screen_size[0], screen_size[1])
+                draw_current_distance(screen,screen.get_width()//18,screen.get_height()//7.2,measured_distance,"Дистанція",pygame.font.SysFont("Arial", 35))
+                draw_datetime(screen, screen.get_width() - 1200, 10, font)
+                draw_data_angle(screen, screen.get_width()//18, screen.get_height()//2, azimuth, "Az", pygame.font.SysFont("Arial", 35))
+                draw_data_angle(screen, screen.get_width()//18, screen.get_height()//3, course, "El", pygame.font.SysFont("Arial", 35))
     # Запис відео
                 if recording and video_writer:
                     correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
@@ -752,7 +774,6 @@ async def main_loop():
         await asyncio.sleep(0.01)  # Запобігає високому завантаженню CPU
 
 async def main():
-    """ Запускаємо обидва цикли одночасно """
     await asyncio.gather(read_lidar(), main_loop())
 
 
