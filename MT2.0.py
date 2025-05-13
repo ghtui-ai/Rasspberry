@@ -21,6 +21,7 @@ import pygame_menu
 import asyncio
 import serial
 import struct
+import pynmea2
 
 global angle
 global video_writer
@@ -81,6 +82,17 @@ BAUDRATE = 38400  # Швидкість обміну даними
 
 # Ініціалізація серійного порту
 ser = serial.Serial(PORT, BAUDRATE, timeout=1, rtscts = True)
+
+GPS_PORT = "/dev/ttyS0"  # Замість цього порту виберіть ваш актуальний
+GPS_BAUDRATE = 9600
+ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=0.5)
+
+gps_data = {
+    "latitude": "--",
+    "longitude": "--",
+    "altitude": "--",
+    "satellites": "--"
+    }
 
 def adc_to_angle(adc_value):
     # Перетворення значення ADC у кут (0°–360°)
@@ -241,33 +253,76 @@ def draw_current_value(screen, x, y, value, label, font, color=(50,255,50), bg_c
     pygame.draw.rect(screen, bg_color,(x,y,text_width,text_height))
     screen.blit(rendered_text,(x,y))
     
-def draw_current_distance(screen, x, y, value, label, font, color=(50,255,50), bg_color=(0,0,0)):
-    text = f"{label}: {value:}м"
-    rendered_text = font.render(text, True, color,bg_color)
+def draw_current_distance(screen, x, y, value, label, font, color=(50,255,50)):
+    text = f"{label}: {value:}m"
+    rendered_text = font.render(text, True, color)
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
-    pygame.draw.rect(screen, bg_color,(x,y,text_width,text_height))
     screen.blit(rendered_text,(x,y))
     
-def draw_datetime(surface, x, y, font, color=(255, 255, 255), bg_color=(0,0,0)):
+def draw_datetime(surface, x, y, font, color=(50,255,50)):
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    rendered_text = font.render(current_time, True, color, bg_color)
+    rendered_text = font.render(current_time, True, color)
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
-    pygame.draw.rect(surface, bg_color, (x,y,text_width,text_height))
     surface.blit(rendered_text,(x,y))
     
-def draw_data_angle(screen, x, y, value, label, font, color=(50,255,50), bg_color=(0,0,0)):
+def draw_data_angle(screen, x, y, value, label, font, color=(50,255,50)):
     if value is None:
         display_text = "--"
     else:
         display_text = value
     text = f"{label}: {display_text:}"
-    rendered_text = font.render(text, True, color,bg_color)
+    rendered_text = font.render(text, True, color)
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
-    pygame.draw.rect(screen, bg_color,(x,y,text_width,text_height))
     screen.blit(rendered_text,(x,y))
+    
+
+async def read_gps():
+    global gps_data
+    while True:
+        try:
+            nmea_str = ser_gps.readline().decode().strip()
+            if "GPGGA" in nmea_str:
+                try:
+                    msg = pynmea2.parse(nmea_str)
+                    latitude = round(msg.latitude,6)
+                    longitude = round(msg.longitude,6)
+                    altitude = msg.altitude
+                    satellites = msg.num_sats
+                    gps_data = {
+                        "latitude": f"{latitude}",
+                        "longitude": f"{longitude}",
+                        "altitude": f"{altitude}",
+                        "satellites": f"{satellites}"
+                        }
+                    print(f"GPS: {gps_data}")
+                except Exception as e:
+                    print(f"GPS parse error: {e}")
+        except Exception as e:
+            print(f"GPS read error: {e}")
+        await asyncio.sleep(0.5)
+        
+def draw_gps(surface, x, y, font, gps_data, color=(50,255,50)):
+    lat_text = f"{gps_data['latitude']}N"
+    rendered_lat = font.render(lat_text, True, color)
+    surface.blit(rendered_lat,(x,y))
+    
+    lon_text = f"{gps_data['longitude']}E"
+    rendered_lon = font.render(lon_text, True, color)
+    surface.blit(rendered_lon,(x,y + rendered_lat.get_height() + 5))
+    
+def draw_sea_height(surface, x, y, font, gps_data, color=(50,255,50)):
+    alt_text = f"{gps_data['altitude']}m"
+    rendered_alt = font.render(alt_text, True, color)
+    surface.blit(rendered_alt,(x,y))
+    
+def draw_satellites(surface, x, y, font, gps_data, color=(50,255,50)):
+    sat_text = f"Sat:{gps_data['satellites']}"
+    rendered_sat = font.render(sat_text, True, color)
+    surface.blit(rendered_sat,(x,y))
+    
 # Завантаження останньої позиції прицілу
 def load_reticle_position():
     try:
@@ -307,8 +362,8 @@ def draw_battery_status(screen, percentage, screen_width, screen_height):
     x = screen_width - width - margin
     y = margin
     
-    border_color = (255, 255, 255)  # Білий колір рамки
-    fill_color = (0, 255, 0) if percentage > 20 else (255, 0, 0)  # Зелений або червоний
+    border_color = (50,255,50)  # Білий колір рамки
+    fill_color = (50,255,50) if percentage > 20 else (50,255,50)  # Зелений або червоний
 
     # Малюємо рамку батареї
     pygame.draw.rect(screen, border_color, (x, y, width, height), 2)  # Рамка
@@ -320,7 +375,7 @@ def draw_battery_status(screen, percentage, screen_width, screen_height):
     
     # Виводимо текст із відсотком
     font = pygame.font.SysFont("Arial", 16)
-    text = font.render(f"{percentage}%", True, (255, 255, 255))
+    text = font.render(f"{percentage}%", True, (50,255,50))
     screen.blit(text, (x - 40, y + (height // 4)))
     
 def choose_reticle_image(callback):
@@ -575,7 +630,7 @@ async def check_buttons():
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data
     screen.fill((0, 0, 0))
     while running:
         
@@ -735,10 +790,13 @@ async def main_loop():
     # Курси та азимут
                 #draw_course(screen, azimuth, screen_size[0])
                 #draw_azimuth(screen, course, screen_size[0], screen_size[1])
-                draw_current_distance(screen,screen.get_width()//18,screen.get_height()//7.2,measured_distance,"Дистанція",pygame.font.SysFont("Arial", 35))
-                draw_datetime(screen, screen.get_width() - 1200, 10, font)
-                draw_data_angle(screen, screen.get_width()//18, screen.get_height()//2, azimuth, "Az", pygame.font.SysFont("Arial", 35))
-                draw_data_angle(screen, screen.get_width()//18, screen.get_height()//3, course, "El", pygame.font.SysFont("Arial", 35))
+                draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,measured_distance,"D",font)
+                draw_datetime(screen, screen.get_width()// 70, 10, font)
+                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//2, azimuth, "Az", font)
+                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//3, course, "El", font)
+                draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
+                draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
+                draw_satellites(screen, screen.get_width()//7, screen.get_height()//1.02, font, gps_data)
     # Запис відео
                 if recording and video_writer:
                     correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
@@ -755,7 +813,7 @@ async def main_loop():
                 #print("battery_percentage", battery_percentage)
     # Малювання індикатора батареї
                 screen_width, screen_height = screen.get_size()
-                #draw_battery_status(screen, battery_percentage, screen_width, screen_height)                                 
+                draw_battery_status(screen, battery_percentage, screen_width, screen_height)                                 
     
                 if not isinstance(frame,np.ndarray):
                     print("Error: frame is not np.ndarray")
@@ -774,7 +832,7 @@ async def main_loop():
         await asyncio.sleep(0.01)  # Запобігає високому завантаженню CPU
 
 async def main():
-    await asyncio.gather(read_lidar(), main_loop())
+    await asyncio.gather(read_lidar(), main_loop(), read_gps())
 
 
 # Відображення логотипу на білому фоні перед стартом
@@ -792,6 +850,7 @@ speed = 5
 # --- Запуск асинхронного циклу ---
 asyncio.run(main())
 
+gps_coordinates = None
 cap.release()
 if video_writer:
     video_writer.release()
