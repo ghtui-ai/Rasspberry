@@ -93,7 +93,7 @@ gps_data = {
     "altitude": "--",
     "satellites": "--"
     }
-
+target_cordinate = (0.0, 0.0, 0.0)
 def adc_to_angle(adc_value):
     # Перетворення значення ADC у кут (0°–360°)
     angle = (adc_value / ADC_MAX) * ANGLE_MAX
@@ -289,7 +289,8 @@ async def read_gps():
                     msg = pynmea2.parse(nmea_str)
                     latitude = round(msg.latitude,6)
                     longitude = round(msg.longitude,6)
-                    altitude = msg.altitude
+                    if msg.altitude != None:
+                        altitude = msg.altitude
                     satellites = msg.num_sats
                     gps_data = {
                         "latitude": f"{latitude}",
@@ -322,6 +323,23 @@ def draw_satellites(surface, x, y, font, gps_data, color=(50,255,50)):
     sat_text = f"Sat:{gps_data['satellites']}"
     rendered_sat = font.render(sat_text, True, color)
     surface.blit(rendered_sat,(x,y))
+    
+def draw_target_cordinate(surface, x, y, font, target_cordinates, color=(50,255,50)):
+    try:
+        lat_text = "{:.6f}N".format(target_cordinates[0])
+        lon_text = "{:.6f}E".format(target_cordinates[1])
+        alt_text = "{:.2f}m".format(target_cordinates[2])
+    
+        rendered_lat = font.render(lat_text, True, color)
+        rendered_lon = font.render(lon_text, True, color)
+        rendered_alt = font.render(alt_text, True, color)
+    
+        surface.blit(rendered_lat,(x,y))
+        surface.blit(rendered_lon,(x,y+rendered_lat.get_height() + 5))
+        surface.blit(rendered_alt,(x,y+rendered_lat.get_height() + rendered_lon.get_height() + 10))
+    except(ValueError, TypeError) as e:
+        print(f"Error render: {e}")
+    
     
 # Завантаження останньої позиції прицілу
 def load_reticle_position():
@@ -508,6 +526,36 @@ def measure_distance_option():
     else:
         distance_mode = False
         
+def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation):
+    # Радіус Землі в метрах
+    R_E = 6371000
+    
+    # Переведення кутів у радіани
+    lat1 = math.radians(lat1)
+    lon1 = math.radians(lon1)
+    azimuth = math.radians(azimuth)
+    elevation = math.radians(elevation)
+    
+    # Горизонтальна відстань (з урахуванням кута нахилу)
+    R = distance * math.cos(elevation)
+    
+    # Зміна висоти
+    delta_h = distance * math.sin(elevation)
+    
+    # Обчислення нових широти і довготи
+    delta_phi = R / R_E
+    delta_lambda = R / (R_E * math.cos(lat1))
+    
+    # Переведення назад у градуси
+    lat2 = math.degrees(lat1 + delta_phi * math.cos(azimuth))
+    lon2 = math.degrees(lon1 + delta_lambda * math.sin(azimuth))
+    alt2 = alt1 + delta_h
+    
+    lat2 = round(lat2, 6)
+    lon2 = round(lon2, 6)
+    alt2 = round(alt2, 2)
+    
+    return lat2, lon2, alt2
 
 menu = pygame_menu.Menu('Головне Меню', 400, 300, theme=pygame_menu.themes.THEME_DARK)
 menu_items = [
@@ -630,7 +678,7 @@ async def check_buttons():
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt
     screen.fill((0, 0, 0))
     while running:
         
@@ -754,7 +802,7 @@ async def main_loop():
       
                 screen.fill((0,0,0))   
                 current_azimuth, current_course, battery_voltage = read_adc_and_convert()
-                #print("battery_voltage", battery_voltage)
+                
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
                 else:
@@ -797,6 +845,21 @@ async def main_loop():
                 draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
                 draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
                 draw_satellites(screen, screen.get_width()//7, screen.get_height()//1.02, font, gps_data)
+                try:
+                    lat1 = float(gps_data['latitude'])
+                    lon1 = float(gps_data['longitude'])
+                    alt1 = float(gps_data['altitude'])
+                    distance = 2000
+                    azimuth = 60
+                    elevation = 25
+    
+    # Обчислюємо координати цілі, якщо дані валідні
+                    target_coords = calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
+                    draw_target_cordinate(screen, screen.get_width()//1.3, screen.get_height()//1.08, font, target_coords)
+                    print(f"GPS_target: {target_coords}")
+                    print(f"GPS: {gps_data}")
+                except ValueError:
+                    print("Waiting for valid GPS data...")
     # Запис відео
                 if recording and video_writer:
                     correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
