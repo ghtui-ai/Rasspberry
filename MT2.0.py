@@ -26,6 +26,7 @@ import pynmea2
 global angle
 global video_writer
 global reticle_x, reticle_y
+global screen_size
 # Ініціалізація Pygame
 
 pygame.init()
@@ -52,7 +53,12 @@ GPIO.setup(BUTTON_RIGHT, GPIO.IN, pull_up_down = GPIO.PUD_UP)
 GPIO.setup(BUTTON_LEFT, GPIO.IN, pull_up_down = GPIO.PUD_UP)
 GPIO.setup(BUTTON_MENU, GPIO.IN, pull_up_down = GPIO.PUD_UP)
 current_reticle_index = 0
-reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png", "/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/new_reticle.png"]
+reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png"]
+reticle_size = (250,250)
+reticle_surfaces = [
+    pygame.transform.scale(pygame.image.load(path), reticle_size)
+    for path in reticle_images]
+
 image1 = pygame.image.load("reticle.png")  # Замініть на шлях до першого зображення
 image2 = pygame.image.load("green_reticle_no_background.png")
 # Завантаження логотипу та прицільної сітки
@@ -62,12 +68,8 @@ RETICLE_PATH = "green_reticle_no_background.png"
 POSITION_FILE = "/home/raspberry/Desktop/Python_projects/thermal/reticle_position.json"
 logo = pygame.image.load(LOGO_PATH)
 logo = pygame.transform.scale(logo, (1200, 400))
-#logo_rect = logo.get_rect(center=(screen.get_width()//2,screen.get_height()//2))
-#screen.blit(logo,logo_rect.topleft)
-#pygame.display.flip()
-reticle = pygame.image.load(RETICLE_PATH)
-reticle = pygame.transform.scale(reticle, (250, 250))
-reticle_x, reticle_y = (1280) // 2, (1024) // 2  # Центрування прицільної сітки
+
+reticle = reticle_surfaces[0]  # Центрування прицільної сітки
 
 spi = spidev.SpiDev()
 spi.open(0, 0)  # SPI0, Chip Select 0
@@ -105,18 +107,20 @@ def adc_to_angle(adc_value):
     return round(angle)
 
 def read_adc_and_convert():
-    # Зчитування 4 байтів (2 значення по 16 біт)
-    response = spi.xfer2([0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+    response = spi.xfer2([0x00, 0x00, 0x00, 0x00])
+    #response = spi.xfer2([0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
     adc1 = (response[0] << 8) | response[1]  # Перше значення ADC
     adc2 = (response[2] << 8) | response[3]  # Друге значення ADC
-    adc3 = (response[4] << 8) | response[5]
+    #adc3 = (response[4] << 8) | response[5]
 
     # Обчислення кутів
     angle1 = adc_to_angle(adc1)
     angle2 = adc_to_angle(adc2)
-    voltage = (adc3 / 4096) * 3.3
-
-    return angle1, angle2, voltage
+    #voltage = (adc3 / 4096) * 3.3
+    print("adc1", adc1)
+    print("adc2", adc2)
+    #return angle1, angle2, voltage
+    return angle1, angle2
 
 
 def open_archive_folder(path): #Тестова функція
@@ -132,8 +136,7 @@ azimuth = 90  # Статичний азимут для емуляції
 course = 0  # Статичний курс для емуляції
 smoothed_azimuth = None
 smoothed_course = None
-output_folder = "/home/raspberry/Desktop/Python_projects/thermal/video_archive"
-os.makedirs(output_folder, exist_ok=True)
+
 step = 10
 blink = False
 last_blink_time = time.time()
@@ -181,13 +184,34 @@ out = None
 video_writer = None
 current_file_index = 1
 recording = False
+
+def get_usb_mount_path():
+    media_base = "/media"
+    if os.path.exists(media_base):
+        for user_folder in os.listdir(media_base):
+            user_path = os.path.join(media_base, user_folder)
+            if os.path.isdir(user_path):
+                for device_folder in os.listdir(user_path):
+                    device_path = os.path.join(user_path, device_folder)
+                    if os.path.ismount(device_path):
+                        return device_path
+    return None
+
 def start_recording():
     global recording ,video_writer, frame
     if not recording:
+        usb_path = get_usb_mount_path()
+        if not usb_path:
+            print("USB flash drive not found")
+            return False
+        video_folder = os.path.join(usb_path, "video_archive")
+        os.makedirs(video_folder, exist_ok=True)
         current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_file = os.path.join(output_folder, f"{current_time}.avi")
+        output_file = os.path.join(video_folder, f"{current_time}.avi")
+        #frame_height, frame_width  = frame.shape[:2]
+        screen_size = screen.get_size()
         fourcc = cv2.VideoWriter_fourcc(*'XVID')
-        video_writer = cv2.VideoWriter(output_file, fourcc, 20.0, (frame_width, frame_height))
+        video_writer = cv2.VideoWriter(output_file, fourcc, 20.0, screen_size)
         
         if not video_writer.isOpened():
             print("Error: VideoWriter не відкрився.")
@@ -350,8 +374,8 @@ def load_reticle_position():
         return position.get("x", 0), position.get("y",0)
     except FileNotFoundError:
                 print(f"File not found, cordinate not found")
-                return (1280) // 2, (1024) // 2  # Повертаємо позицію за замовчуванням
-
+                return (800 - 250) // 2, (480 - 250) // 2  # Повертаємо позицію за замовчуванням
+reticle_x, reticle_y = load_reticle_position()
 # Збереження позиції прицілу
 def save_reticle_position(x, y):
     try:
@@ -433,43 +457,25 @@ menu_active = False
 update_screen = True
 running = True
 
-def set_option_1():
-    print("Опція 1 вибрана")
-
-def set_option_2():
-    print("Опція 2 вибрана")
-    
-def set_option_3():
-    global recording
-    if not recording:
-        start_recording()
-    else:
-        print("Запис вже йде")
 
 def change_reticle():
-    global current_reticle_index, current_reticle, menu_active
-    current_reticle_index = (current_reticle_index + 1) % len(reticle_images)
-    current_reticle = pygame.image.load(reticle_images[current_reticle_index])
-    print(f"Changed reticle: {reticle_images[current_reticle_index]}")
+    global current_reticle_index, reticle, menu_active
+    current_reticle_index = (current_reticle_index + 1) % len(reticle_surfaces)
+    reticle = reticle_surfaces[current_reticle_index]
+    print(f"Changed reticle: {reticle_surfaces[current_reticle_index]}")
     menu.disable()
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
 
 def exit_menu():
-    global menu_active
-    menu_active = False
-    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+    menu.disable()
 
 aim_adjust_mode = False
 def toggle_aim_adjust_mode():
-    global aim_adjust_mode, menu_active
+    global aim_adjust_mode, menu_active, suppress_enter
     if not aim_adjust_mode:
         aim_adjust_mode = True
-        menu_active = False  # Закриваємо меню після вибору
-        print("Режим налаштування прицілу увімкнено")
-    else:
-        aim_adjust_mode =False
-        print("Режим налаштування прицілу вимкнено")
+        menu_active = False
         
 recording_mode = False
 def toggle_recording_mode():
@@ -526,41 +532,61 @@ def measure_distance_option():
     else:
         distance_mode = False
         
+#def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation):
+    # Радіус Землі в метрах
+    #R_E = 6371000
+    
+    # Переведення кутів у радіани
+    #lat1 = math.radians(lat1)
+    #lon1 = math.radians(lon1)
+    #azimuth = math.radians(azimuth)
+    #elevation = math.radians(elevation)
+    
+    # Горизонтальна відстань (з урахуванням кута нахилу)
+    #R = distance * math.cos(elevation)
+    
+    # Зміна висоти
+    #delta_h = distance * math.sin(elevation)
+    
+    # Обчислення нових широти і довготи
+    #delta_phi = R / R_E
+    #delta_lambda = R / (R_E * math.cos(lat1))
+    
+    # Переведення назад у градуси
+    #lat2 = math.degrees(lat1 + delta_phi * math.cos(azimuth))
+    #lon2 = math.degrees(lon1 + delta_lambda * math.sin(azimuth))
+    #alt2 = alt1 + delta_h
+    
+    #lat2 = round(lat2, 6)
+    #lon2 = round(lon2, 6)
+    #alt2 = round(alt2, 2)
+    
+    #return lat2, lon2, alt2
+
 def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation):
     # Радіус Землі в метрах
     R_E = 6371000
+    delta = distance / R_E
+    th = math.radians(azimuth)
     
     # Переведення кутів у радіани
-    lat1 = math.radians(lat1)
-    lon1 = math.radians(lon1)
-    azimuth = math.radians(azimuth)
-    elevation = math.radians(elevation)
+    phi1 = math.radians(lat1)
+    lambda1 = math.radians(lon1)
+    elevation_rad = math.radians(elevation)
     
-    # Горизонтальна відстань (з урахуванням кута нахилу)
-    R = distance * math.cos(elevation)
+    phi2 = math.asin(math.sin(phi1)*math.cos(delta)+math.cos(phi1)*math.sin(delta)*math.cos(th))
+    lambda2 = lambda1 + math.atan2(math.sin(th)*math.sin(delta)*math.cos(phi1),math.cos(delta)-math.sin(phi1)*math.sin(phi2))
     
     # Зміна висоти
-    delta_h = distance * math.sin(elevation)
-    
-    # Обчислення нових широти і довготи
-    delta_phi = R / R_E
-    delta_lambda = R / (R_E * math.cos(lat1))
-    
-    # Переведення назад у градуси
-    lat2 = math.degrees(lat1 + delta_phi * math.cos(azimuth))
-    lon2 = math.degrees(lon1 + delta_lambda * math.sin(azimuth))
+    delta_h = distance * math.sin(elevation_rad)
     alt2 = alt1 + delta_h
     
-    lat2 = round(lat2, 6)
-    lon2 = round(lon2, 6)
-    alt2 = round(alt2, 2)
-    
-    return lat2, lon2, alt2
+    return round(math.radians(phi2), 6), round(math.radians(lambda2), 6), round(alt2, 2)
 
 menu = pygame_menu.Menu('Головне Меню', 400, 300, theme=pygame_menu.themes.THEME_DARK)
 menu_items = [
     menu.add.button('Рух каліматора', toggle_aim_adjust_mode),
-    menu.add.button('Вимір відстані', measure_distance_option),
+    menu.add.button('Зміна каліматора', change_reticle),
     menu.add.button('Запис відео', toggle_recording_mode),
     menu.add.button('Закрити меню', exit_menu)
 ]
@@ -568,117 +594,11 @@ menu_items = [
 
 selected_index = 0
 
-async def check_buttons():
-    """ Асинхронний цикл для перевірки кнопок GPIO """
-    global menu_active, selected_index, reticle_x, reticle_y, aim_adjust_mode, recording_mode, distance_mode
-    
-    button_up_pressed = False
-    button_down_pressed = False
-    button_select_pressed = False
-    button_left_pressed = False
-    button_right_pressed = False
-    button_menu_pressed = False
-    while running:
-        #if GPIO.input(BUTTON_MENU) == GPIO.LOW:
-            #pygame.time.delay(300)  # Антидребезг кнопки
-            #menu_active = not menu_active  # Перемикання стану меню
-            #print("Меню", "відкрито" if menu_active else "закрито")
-        
-        if menu_active and menu_items:
-            if GPIO.input(BUTTON_UP) == GPIO.LOW and not button_up_pressed:
-                selected_index = (selected_index - 1) % len(menu_items)
-                menu.select_widget(menu_items[selected_index])
-                button_up_pressed = True
-            elif GPIO.input(BUTTON_UP) == GPIO.HIGH:
-                button_up_pressed = False
 
-            if GPIO.input(BUTTON_DOWN) == GPIO.LOW and not button_down_pressed:
-                selected_index = (selected_index + 1) % len(menu_items)
-                menu.select_widget(menu_items[selected_index])
-                button_down_pressed = True
-            elif GPIO.input(BUTTON_DOWN) == GPIO.HIGH:
-                button_down_pressed = False
-                
-            if menu_active and menu.is_enabled():
-                if GPIO.input(BUTTON_MENU) == GPIO.LOW and not button_select_pressed:
-                    print(f"selected_index:{selected_index}, type: {type(selected_index)}")
-                    print(f"menu_items length: {len(menu_items)}")
-                    menu_items[selected_index].apply()
-                    menu_active = False
-                    button_select_pressed = True
-                elif GPIO.input(BUTTON_MENU) == GPIO.HIGH:
-                    button_select_pressed = False
-            
-            
-        if GPIO.input(BUTTON_MENU) == GPIO.LOW and not button_select_pressed:
-            print(f"BUTTON_MENU pushed, menu_active: {menu_active}, aim_adjust_mode: {aim_adjust_mode}")
-            #if not menu_active:
-                #print("Menu is active")
-                #menu.enable()
-                #menu_active = True
-            #elif menu.is_enabled():
-                #menu.disable()
-                #menu_active = False
-            if aim_adjust_mode:
-                aim_adjust_mode = False  # Вихід з режиму налаштування прицілу
-                print("Режим налаштування прицілу вимкнено")
-            elif recording_mode:
-                recording_mode = False
-            elif distance_mode:
-                distance_mode = False
-            else:
-                menu_active = not menu_active
-            button_select_pressed = True
-        elif GPIO.input(BUTTON_MENU) == GPIO.HIGH:
-            button_select_pressed = False
-        
-        if recording_mode:
-            start_recording()
-        if not recording_mode:
-            stop_recording()
-            
-        
-        if aim_adjust_mode:
-            print(f"DEBUG: aim_adjust_mode = {aim_adjust_mode}")
-            print(f"DEBUG: BUTTON_UP = {GPIO.input(BUTTON_UP)}, BUTTON_DOWN = {GPIO.input(BUTTON_DOWN)}")
-            print(f"DEBUG: BUTTON_LEFT = {GPIO.input(BUTTON_LEFT)}, BUTTON_RIGHT = {GPIO.input(BUTTON_RIGHT)}")
-            if GPIO.input(BUTTON_UP) == GPIO.LOW:
-                #pygame.time.delay(300)
-                print("Рух вгору")
-                reticle_y = max(0, reticle_y - 10)  # Рух вгору
-                print("reticle_y", reticle_y)
-                button_up_pressed = True
-            elif GPIO.input(BUTTON_UP) == GPIO.HIGH:
-                button_up_pressed = False
-            if GPIO.input(BUTTON_DOWN) == GPIO.LOW:
-                print("Рух вниз")
-                #pygame.time.delay(300)
-                reticle_y = min(screen.get_height(), reticle_y + 10)  # Рух вниз
-                print("reticle_y", reticle_y)
-                button_down_pressed = True
-            elif GPIO.input(BUTTON_DOWN) == GPIO.HIGH:
-                button_down_pressed = False
-            if GPIO.input(BUTTON_LEFT) == GPIO.LOW :
-                #pygame.time.delay(300)
-                print("Рух вліво")
-                reticle_x = max(0, reticle_x - 10)  # Рух вліво
-                print("reticle_x", reticle_x)
-                button_left_pressed = True
-            elif GPIO.input(BUTTON_LEFT) == GPIO.HIGH:
-                button_left_pressed = False
-            if GPIO.input(BUTTON_RIGHT) == GPIO.LOW and not button_right_pressed:
-                #pygame.time.delay(300)
-                reticle_x = min(screen.get_width(), reticle_x + 10)  # Рух вправо
-                print("reticle_x", reticle_x)
-            elif GPIO.input(BUTTON_RIGHT) == GPIO.HIGH:
-                button_right_pressed = False
-        if not aim_adjust_mode:
-            print(f"DEBUG: aim_adjust_mode = {aim_adjust_mode}")
-        await asyncio.sleep(0.01)  # Запобігаємо перевантаженню процесора
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode
     screen.fill((0, 0, 0))
     while running:
         
@@ -695,18 +615,19 @@ async def main_loop():
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
-                
+                frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = np.rot90(frame_bgr)  
                 frame_surface = pygame.surfarray.make_surface(frame)
                 frame_surface = pygame.transform.scale(frame_surface, screen.get_size())
                 screen.blit(frame_surface, (0, 0))
+                screen.blit(reticle, (reticle_x, reticle_y))
                 current_time = time.time()
                 if current_time - last_blink_time >= blink:
                     blink = not blink
                     last_blink_time = current_time
                 for event in pygame.event.get():
-                    print(event)
+                    
                     if event.type == pygame.QUIT:
                         save_reticle_position(reticle_x, reticle_y)
                         running = False
@@ -714,109 +635,77 @@ async def main_loop():
                         screen_size = (event.w, event.h)
                         screen = pygame.display.set_mode(screen_size, pygame.RESIZABLE)
                         print(f"Розмір екрана змінено: {screen_size}")
-                    elif event.type == pygame.MOUSEBUTTONDOWN: #Подія на спрацюання миші
-                        x, y = event.pos
-                        for button in buttons:
-                            if button["rect"].collidepoint(x, y):
-                                action = button["action"]
-                                if action == "choose_reticle":
-                                    choose_reticle_image(lambda new_reticle: update_reticle(new_reticle))
-                                if action == "record":
-                                    recording = not recording
-                                    if recording:
-                            #frame_size = (screen.get_width(), screen.get_height())
-                            #start_recording(frame_size)
-                                        if not start_recording():
-                                            recording = False
-                                    else:
-                                        stop_recording()
-                                elif action == "exit":
-                                    running = False
-                                elif action == "change_reticle":
-                                    reticle_x, reticle_y = (1240 - 100) // 2, (1024 - 100) // 2
-                                elif action == "open_archive":
-                                    open_archive_folder(output_folder)
-                                elif action == "exit":
-                                    running = False
-                                elif action == "move_up":
-                                    reticle_y -= step
-                                elif action == "move_down":
-                                    reticle_y += step
-                                elif action == "move_left":
-                                    reticle_x -= step
-                                elif action == "move_right":
-                                    reticle_x += step
                     elif event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_UP:
-                            #reticle_y -= step
-                            reticle_y = max(reticle_y - step, 0)
-                            print("reticle_y", reticle_y)
-                        elif event.key == pygame.K_DOWN:
-                            #reticle_y += step
-                            reticle_y = min(reticle_y + step, screen.get_height() - reticle.get_height())
-                            print("reticle_y", reticle_y)
-                        elif event.key == pygame.K_LEFT:
-                            #reticle_x -= step
-                            reticle_x = max(reticle_x - step, 0)
-                            print("reticle_x", reticle_x)
-                        elif event.key == pygame.K_RIGHT:
-                            #reticle_x += step
-                            reticle_x = min(reticle_x + step, screen.get_width() - reticle.get_width())
-                            print("reticle_x", reticle_x)
-                        elif event.key == pygame.K_ESCAPE:
-                            save_reticle_position(reticle_x, reticle_y)
-                            running = False
+                       if event.key == pygame.K_RETURN:
+                            menu_active = not menu_active
+                            if menu_active:
+                                menu.enable()  # Відкриваємо меню
+                            else:
+                                menu.disable()  # Закриваємо меню
+                                
+                    elif event.type == pygame.KEYDOWN:
+                        if event.key == pygame.K_DOWN:
+                            selected_index = (selected_index + 1) % len(menu_items)
+                            menu.select_widget(menu_items[selected_index])  # Переміщаємося вниз по меню
+                        elif event.key == pygame.K_UP:
+                            selected_index = (selected_index - 1) % len(menu_items)
+                            menu.select_widget(menu_items[selected_index])  # Переміщаємося вгору по меню
+                            
+                        else:
+                            if event.key == pygame.K_RETURN:
+                                menu_active = not menu_active
+                            elif event.key == pygame.K_ESCAPE:
+                                save_reticle_position(reticle_x, reticle_y)
+                                running = False
 
-                if GPIO.input(BUTTON_PIN) == GPIO.LOW:
-                    if not recording:
-                        start_recording()
-                        time.sleep(0.2)
-                    else:
-                        stop_recording()
-                        time.sleep(0.2)
-            
-                if GPIO.input(BUTTON_RETICLE) == GPIO.LOW:
-                    change_reticle()
-                    time.sleep(0.2)
-    
-                if GPIO.input(BUTTON_DOWN) == GPIO.LOW:
-                    #reticle_y = min(reticle_y + step, screen.get_height() - reticle.get_height())
-                    time.sleep(0.2)
-        
-                if GPIO.input(BUTTON_UP) == GPIO.LOW:
-                    #reticle_y = max(reticle_y - step, 0)
-                    time.sleep(0.2)
-        
-                if GPIO.input(BUTTON_RIGHT) == GPIO.LOW:
-                    #reticle_x = min(reticle_x + step, screen.get_width() - reticle.get_width())
-                    time.sleep(0.2)
-        
-                if GPIO.input(BUTTON_LEFT) == GPIO.LOW:
-                    #reticle_x = max(reticle_x - step, 0)
-                    #menu_open = False
-                    time.sleep(0.2)
-   
-                if GPIO.input(BUTTON_MENU) == GPIO.LOW:
-        
-                    time.sleep(0.2)
+                if aim_adjust_mode:
+                            print("Режим налаштування прицілу увімкнено")
+                            
+                            keys = pygame.key.get_pressed()
+                            if keys[pygame.K_UP]:
+                            #if event.key == pygame.K_UP:
+                                reticle_y = max(reticle_y - step, 0)
+                            if keys[pygame.K_DOWN]:
+                            #elif event.key == pygame.K_DOWN:
+                                reticle_y = min(reticle_y + step, screen.get_height() - reticle.get_height())
+                            if keys[pygame.K_LEFT]:
+                            #elif event.key == pygame.K_LEFT:
+                                reticle_x = max(reticle_x - step, 0)
+                            if keys[pygame.K_RIGHT]:
+                            #elif event.key == pygame.K_RIGHT:
+                                reticle_x = min(reticle_x + step, screen.get_width() - reticle.get_width())
+                
+                if menu_active and aim_adjust_mode:
+                    aim_adjust_mode = False
+                    menu_active = False
+                if menu_active and recording_mode:
+                    recording_mode = False
+                    menu_active = False
+                if recording_mode:
+                    start_recording()
+                if not recording_mode:
+                    stop_recording()
       
                 screen.fill((0,0,0))   
-                current_azimuth, current_course, battery_voltage = read_adc_and_convert()
+                #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
+                current_azimuth, current_course = read_adc_and_convert()
                 
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
                 else:
-                    #smoothed_azimuth = 0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth
-                    smoothed_azimuth = (0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth)*1.5
-                azimuth = smoothed_azimuth
+                    smoothed_azimuth = 0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth
+                    #smoothed_azimuth = (0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth)*1.5
+                azimuth = current_azimuth
                 if smoothed_course is None:
                     smoothed_course = current_course
                 else:
                     smoothed_course = 0.1 * current_course + (1 - 0.1) * smoothed_course
-                course = smoothed_course
+                course = current_course
                 print("measured_distance", measured_distance)
                 if measured_distance is not None:
-                    print("measured_distance", measured_distance)    
+                    print("measured_distance", measured_distance)
+                print("course", course)
+                print("azimuth", azimuth)
                 #font = pygame.font.SysFont("Arial", 24)
                 #text = font.render(f"{measured_distance}", True, (255, 255, 255))
                 #screen.blit(text, (800, 800))
@@ -862,8 +751,11 @@ async def main_loop():
                     print("Waiting for valid GPS data...")
     # Запис відео
                 if recording and video_writer:
-                    correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-                    video_writer.write(correct_frame)
+                    screen_array = pygame.surfarray.array3d(screen)
+                    screen_array = np.transpose(screen_array, (1,0,2))
+                    screen_array = cv2.cvtColor(screen_array, cv2.COLOR_RGB2BGR)
+                   
+                    video_writer.write(screen_array)
        
 
     # Меню кнопок
@@ -872,7 +764,8 @@ async def main_loop():
                     button["rect"].update(button["rect"].x, screen_size[1] - 50, button["rect"].width, button["rect"].height)
                     draw_button(screen, button, active=recording and button["action"] == "record", blink=blink)
     
-                battery_percentage = calculate_battery_percentage(battery_voltage, 0.0, 3.3)
+                #battery_percentage = calculate_battery_percentage(battery_voltage, 0.0, 3.3)
+                battery_percentage = calculate_battery_percentage(3000, 0.0, 3.3)
                 #print("battery_percentage", battery_percentage)
     # Малювання індикатора батареї
                 screen_width, screen_height = screen.get_size()
