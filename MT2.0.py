@@ -48,7 +48,7 @@ GPIO.setmode(GPIO.BCM)
 
 current_reticle_index = 0
 reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png"]
-reticle_size = (250,250)
+reticle_size = (350,500)
 reticle_surfaces = [
     pygame.transform.scale(pygame.image.load(path), reticle_size)
     for path in reticle_images]
@@ -73,7 +73,7 @@ spi.mode = 0b00  # Полярність і фаза
 ADC_MAX = 4095  # Максимальне значення ADC
 ANGLE_MAX = 360  # Максимальний кут у градусах
 
-GPS_PORT = "/dev/ttyS0"  
+GPS_PORT = "/dev/ttyAMA0"  
 GPS_BAUDRATE = 9600
 ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=0.5)
 
@@ -97,20 +97,17 @@ def adc_to_angle(adc_value):
     return round(angle)
 
 def read_adc_and_convert():
-    #response = spi.xfer2([0x00, 0x00, 0x00, 0x00])
     response = spi.xfer2([0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
     adc1 = (response[0] << 8) | response[1]  # Перше значення ADC
     adc2 = (response[2] << 8) | response[3]  # Друге значення ADC
     adc3 = (response[4] << 8) | response[5]
-
     # Обчислення кутів
     angle1 = adc_to_angle(adc1)
     angle2 = adc_to_angle(adc2)
     voltage = (adc3 / 4096) * 3.3
-    #print("adc1", adc1)
-    #print("adc2", adc2)
-    return angle1, angle2, voltage
-    #return angle1, angle2
+    print("adc1", adc1)
+    print("adc2", adc2)
+    return angle1, angle2
 
 
 def open_archive_folder(path):
@@ -126,7 +123,7 @@ course = 0  # Статичний курс для емуляції
 smoothed_azimuth = None
 smoothed_course = None
 
-step = 10
+step = 1
 blink = False
 last_blink_time = time.time()
 blink_interval = 0.5
@@ -680,8 +677,8 @@ async def main_loop():
                     stop_recording()
       
                 screen.fill((0,0,0))   
-                current_azimuth, current_course, battery_voltage = read_adc_and_convert()
-                #current_azimuth, current_course = read_adc_and_convert()
+                #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
+                current_azimuth, current_course = read_adc_and_convert()
                 
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
@@ -751,12 +748,11 @@ async def main_loop():
                     button["rect"].update(button["rect"].x, screen_size[1] - 50, button["rect"].width, button["rect"].height)
                     draw_button(screen, button, active=recording and button["action"] == "record", blink=blink)
     
-                battery_percentage = calculate_battery_percentage(battery_voltage, 0.0, 3.3)
-                #battery_percentage = calculate_battery_percentage(3000, 0.0, 3.3)
+                #battery_percentage = calculate_battery_percentage(battery_voltage, 0.0, 3.3)
                 #print("battery_percentage", battery_percentage)
     # Малювання індикатора батареї
                 screen_width, screen_height = screen.get_size()
-                draw_battery_status(screen, battery_percentage, screen_width, screen_height)                                 
+                #draw_battery_status(screen, battery_percentage, screen_width, screen_height)                                 
     
                 if not isinstance(frame,np.ndarray):
                     print("Error: frame is not np.ndarray")
