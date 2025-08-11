@@ -3,7 +3,6 @@
 import cv2
 import numpy as np
 import pygame
-#from drone_detection import detect_and_track_drones #Бібліотека для відсідковування
 from datetime import datetime
 import os
 from pathlib import Path
@@ -24,11 +23,11 @@ import struct
 import subprocess
 import pynmea2
 import getpass
+import glob
 global angle
 global video_writer
 global reticle_x, reticle_y
 global screen_size
-
 # Ініціалізація Pygame
 
 BLOCK_DEVICE = Path("/dev/sda1")
@@ -128,20 +127,19 @@ blink = False
 last_blink_time = time.time()
 blink_interval = 0.5
 
-def open_first_camera(possible_ids=[0,1,2], delay=20):
-    for cam_id in possible_ids:
-        cap = cv2.VideoCapture(cam_id)
-        if cap.isOpened():
-            print("camera open: video{cam_id}")
-            return cap
-        cap.release()
-    print("Error: Камера не відкрилася")
-    exit()
+cameras = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
+assert len(cameras) >= 2
+def open_cam(dev):
+    cap = cv2.VideoCapture(dev)  # бекенд v4l2
+    if not cap.isOpened():
+        raise RuntimeError(f"Не вдалось відкрити {dev}")
+    return cap
 
 #cap = open_first_camera()
-
-
-cap = cv2.VideoCapture(0)
+active_idx = 0
+cap = open_cam(os.path.realpath(cameras[active_idx]))
+camera_select = active_idx
+#cap = cv2.VideoCapture(0)
 ret, frame = cap.read()
 if not cap.isOpened():
     print("Error: Камера не відкрилася.")
@@ -183,6 +181,11 @@ out = None
 video_writer = None
 current_file_index = 1
 recording = False
+
+def draw_rec_indicator(surface, x=20, y=20):
+    if recording and blink:
+        pygame.draw.circle(surface, (255, 0, 0), (x,y), 10)
+        surface.blit(font.render("REC", True,(255,0,0)),(x + 15, y - 10))
 
 def get_usb_mount_path_test():
     media_base = "/media"
@@ -332,6 +335,16 @@ def draw_current_value(screen, x, y, value, label, font, color=(50,255,50), bg_c
     
 def draw_current_distance(screen, x, y, value, label, font, color=(50,255,50)):
     text = f"{label}: {value:}m"
+    rendered_text = font.render(text, True, color)
+    text_width = rendered_text.get_width()
+    text_height = rendered_text.get_height()
+    screen.blit(rendered_text,(x,y))
+    
+def draw_camera_select(screen, x, y, camera_select, font, color=(50,255,50)):
+    if camera_select == 0:
+        text = f"Денна камера"
+    else:
+        text = f"Нічна камера"
     rendered_text = font.render(text, True, color)
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
@@ -586,7 +599,7 @@ selected_index = 0
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select
     screen.fill((0, 0, 0))
     while running:
         
@@ -600,6 +613,7 @@ async def main_loop():
         else:
                 #screen.fill((0, 0, 0))
                 ret, frame_bgr = cap.read()
+                
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
@@ -611,7 +625,7 @@ async def main_loop():
                 screen.blit(frame_surface, (0, 0))
                 screen.blit(reticle, (reticle_x, reticle_y))
                 current_time = time.time()
-                if current_time - last_blink_time >= blink:
+                if current_time - last_blink_time >= blink_interval:
                     blink = not blink
                     last_blink_time = current_time
                 for event in pygame.event.get():
@@ -623,6 +637,7 @@ async def main_loop():
                         screen_size = (event.w, event.h)
                         screen = pygame.display.set_mode(screen_size, pygame.RESIZABLE)
                         print(f"Розмір екрана змінено: {screen_size}")
+                    
                     elif event.type == pygame.KEYDOWN:
                        if event.key == pygame.K_RETURN:
                             menu_active = not menu_active
@@ -630,6 +645,16 @@ async def main_loop():
                                 menu.enable()  # Відкриваємо меню
                             else:
                                 menu.disable()  # Закриваємо меню
+                       elif event.key == pygame.K_1:
+                            cap.release()
+                            active_idx = 0
+                            cap = open_cam(os.path.realpath(cameras[active_idx]))
+                            camera_select = 0
+                       elif event.key == pygame.K_2:
+                            cap.release()
+                            active_idx = 1
+                            cap = open_cam(os.path.realpath(cameras[active_idx]))
+                            camera_select = 1
                                 
                     elif event.type == pygame.KEYDOWN:
                         if event.key == pygame.K_DOWN:
@@ -676,7 +701,7 @@ async def main_loop():
                 if not recording_mode:
                     stop_recording()
       
-                screen.fill((0,0,0))   
+                screen.fill((0,0,0))
                 #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
                 current_azimuth, current_course = read_adc_and_convert()
                 
@@ -718,6 +743,8 @@ async def main_loop():
                 #draw_datetime(screen, screen.get_width()// 70, 10, font)
                 draw_data_angle(screen, screen.get_width()//70, screen.get_height()//2, azimuth, "Az", font)
                 draw_data_angle(screen, screen.get_width()//70, screen.get_height()//3, course, "El", font)
+                draw_camera_select(screen, screen.get_width()// 70, 10, camera_select, font, color=(50,255,50))
+                draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
                 #draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
                 #draw_satellites(screen, screen.get_width()//7, screen.get_height()//1.02, font, gps_data)
