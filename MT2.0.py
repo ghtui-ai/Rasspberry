@@ -47,7 +47,7 @@ GPIO.setmode(GPIO.BCM)
 
 current_reticle_index = 0
 reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png"]
-reticle_size = (350,500)
+reticle_size = (350,350)
 reticle_surfaces = [
     pygame.transform.scale(pygame.image.load(path), reticle_size)
     for path in reticle_images]
@@ -180,6 +180,31 @@ buttons = [
     #{"rect": pygame.Rect(750, 430, 50, 30), "text": "→", "action": "move_right"},
     #{"rect": pygame.Rect(800, 430, 120, 30), "text": "Обрати приціл", "action": "choose_reticle"}
 ]
+
+def draw_text_box(
+    surface, text, x, y, font,
+    text_color=(50,255,50),
+    border_color=(0,0,0),
+    bg_color=(0,0,0),
+    pad=6,
+    border_width=2,
+    bg_alpha=180  # напівпрозорий фон, 0..255; постав None, щоб фон не малювати
+):
+    rendered = font.render(text, True, text_color)
+    w, h = rendered.get_size()
+    rect = pygame.Rect(x - pad, y - pad, w + 2*pad, h + 2*pad)
+
+    # фон із прозорістю
+    if bg_alpha is not None:
+        box = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        box.fill((*bg_color, bg_alpha))
+        surface.blit(box, rect.topleft)
+
+    # рамка (чорна)
+    pygame.draw.rect(surface, border_color, rect, border_width)
+
+    surface.blit(rendered, (x, y))
+    return rect
 
 # Функція для малювання кнопок
 def draw_button(surface, button, active=False, blink=False ):
@@ -409,6 +434,7 @@ def draw_current_distance(screen, x, y, value, label, font, color=(50,255,50)):
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
     screen.blit(rendered_text,(x,y))
+    draw_text_box(screen, text, x, y, font, text_color=color)
     
 def draw_camera_select(screen, x, y, camera_select, font, color=(50,255,50)):
     if camera_select == 0:
@@ -419,6 +445,7 @@ def draw_camera_select(screen, x, y, camera_select, font, color=(50,255,50)):
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
     screen.blit(rendered_text,(x,y))
+    draw_text_box(screen, text, x, y, font, text_color=color)
     
 def draw_datetime(surface, x, y, font, color=(50,255,50)):
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -426,6 +453,7 @@ def draw_datetime(surface, x, y, font, color=(50,255,50)):
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
     surface.blit(rendered_text,(x,y))
+    draw_text_box(surface, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), x, y, font, text_color=color)
     
 def draw_data_angle(screen, x, y, value, label, font, color=(50,255,50)):
     if value is None:
@@ -437,7 +465,7 @@ def draw_data_angle(screen, x, y, value, label, font, color=(50,255,50)):
     text_width = rendered_text.get_width()
     text_height = rendered_text.get_height()
     screen.blit(rendered_text,(x,y))
-    
+    draw_text_box(screen, f"{label}: {display_text}", x, y, font, text_color=color)
 
 async def read_gps():
     global gps_data
@@ -712,10 +740,11 @@ async def main_loop():
         else:
                 #screen.fill((0, 0, 0))
                 ret, frame_bgr = cap.read()
-                
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
+                if active_idx == 0:
+                    frame_bgr = cv2.flip(frame_bgr, -1)
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = np.rot90(frame_bgr)  
@@ -839,14 +868,14 @@ async def main_loop():
                 #print("reticle_x",reticle_x)
                 #print("reticle_y",reticle_y)
                 print("measured_distance", measured_distance)
-                draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,measured_distance,"D",font)
+                draw_current_distance(screen,screen.get_width()//3.5,screen.get_height()//1.05,measured_distance,"D",font)
                 #draw_course(screen, azimuth, screen_size[0])
                 #draw_azimuth(screen, course, screen_size[0], screen_size[1])
                 #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
-                #draw_datetime(screen, screen.get_width()// 70, 10, font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//2, azimuth_to_show, "Az", font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//3, course_to_show, "El", font)
-                draw_camera_select(screen, screen.get_width()// 70, 10, camera_select, font, color=(50,255,50))
+                draw_datetime(screen, screen.get_width()// 1.6, screen.get_height()//1.05, font)
+                draw_data_angle(screen, screen.get_width()//7, screen.get_height()//1.05, azimuth_to_show, "Az", font)
+                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
+                draw_camera_select(screen, screen.get_width()// 2.5, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
                 draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
                 #draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
