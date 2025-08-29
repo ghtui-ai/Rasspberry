@@ -712,7 +712,7 @@ menu = pygame_menu.Menu('Головне Меню', 400, 300, theme=pygame_menu.t
 menu_items = [
     menu.add.button('Рух каліматора', toggle_aim_adjust_mode),
     menu.add.button('Зміна каліматора', change_reticle),
-    menu.add.button('Перемикання камери', switch_camera),
+    #menu.add.button('Перемикання камери', switch_camera),
     menu.add.button('Запис відео', toggle_recording_mode),
     menu.add.button('Виставити 0(Az)', zero_az),
     menu.add.button('Виставити 0(El)', zero_cor),
@@ -743,8 +743,8 @@ async def main_loop():
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
-                if active_idx == 0:
-                    frame_bgr = cv2.flip(frame_bgr, -1)
+                #if active_idx == 0:
+                    #frame_bgr = cv2.flip(frame_bgr, -1)
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = np.rot90(frame_bgr)  
@@ -773,16 +773,16 @@ async def main_loop():
                                 menu.enable()  # Відкриваємо меню
                             else:
                                 menu.disable()  # Закриваємо меню
-                       elif event.key == pygame.K_1:
-                            cap.release()
-                            active_idx = 0
-                            cap = open_cam(os.path.realpath(cameras[active_idx]))
-                            camera_select = 0
-                       elif event.key == pygame.K_2:
-                            cap.release()
-                            active_idx = 1
-                            cap = open_cam(os.path.realpath(cameras[active_idx]))
-                            camera_select = 1
+                       #elif event.key == pygame.K_1:
+                            #cap.release()
+                            #active_idx = 0
+                            #cap = open_cam(os.path.realpath(cameras[active_idx]))
+                            #camera_select = 0
+                       #elif event.key == pygame.K_2:
+                            #cap.release()
+                            #active_idx = 1
+                            #cap = open_cam(os.path.realpath(cameras[active_idx]))
+                            #camera_select = 1
                                 
                     elif event.type == pygame.KEYDOWN:
                         if event.key == pygame.K_DOWN:
@@ -867,15 +867,15 @@ async def main_loop():
                 screen.blit(reticle, (reticle_x, reticle_y))
                 #print("reticle_x",reticle_x)
                 #print("reticle_y",reticle_y)
-                print("measured_distance", measured_distance)
-                draw_current_distance(screen,screen.get_width()//3.5,screen.get_height()//1.05,measured_distance,"D",font)
+                #print("measured_distance", measured_distance)
+                #draw_current_distance(screen,screen.get_width()//3.5,screen.get_height()//1.05,measured_distance,"D",font)
                 #draw_course(screen, azimuth, screen_size[0])
                 #draw_azimuth(screen, course, screen_size[0], screen_size[1])
                 #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
-                draw_datetime(screen, screen.get_width()// 1.6, screen.get_height()//1.05, font)
+                draw_datetime(screen, screen.get_width()// 2.5, screen.get_height()//1.05, font)
                 draw_data_angle(screen, screen.get_width()//7, screen.get_height()//1.05, azimuth_to_show, "Az", font)
                 draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
-                draw_camera_select(screen, screen.get_width()// 2.5, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
+                #draw_camera_select(screen, screen.get_width()// 2.5, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
                 draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
                 #draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
@@ -930,7 +930,8 @@ async def main_loop():
     
 async def main():
     #await asyncio.gather(main_loop(), read_gps())
-    await asyncio.gather(main_loop(), read_lidar())
+    #await asyncio.gather(main_loop(), read_lidar())
+    await asyncio.gather(main_loop())
 
 
 # Відображення логотипу на білому фоні перед стартом
