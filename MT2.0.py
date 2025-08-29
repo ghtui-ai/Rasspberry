@@ -62,6 +62,10 @@ POSITION_FILE = "/home/raspberry/Desktop/Python_projects/thermal/reticle_positio
 logo = pygame.image.load(LOGO_PATH)
 logo = pygame.transform.scale(logo, (1200, 400))
 
+ZERO_FILE = "/home/raspberry/Desktop/Python_projects/thermal/sensor_zero.json"
+az_zero = 0
+cor_zero = 0
+
 reticle = reticle_surfaces[0]  # Центрування прицільної сітки
 
 spi = spidev.SpiDev()
@@ -72,9 +76,9 @@ spi.mode = 0b00  # Полярність і фаза
 ADC_MAX = 4095  # Максимальне значення ADC
 ANGLE_MAX = 360  # Максимальний кут у градусах
 
-GPS_PORT = "/dev/ttyAMA0"  
-GPS_BAUDRATE = 9600
-ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=0.5)
+GPS_PORT = "/dev/ttyAMA0"  #Будемо використовувати змінні с GPS для дальноміра
+GPS_BAUDRATE = 115200
+ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=1.0)
 
 global frame
 
@@ -85,14 +89,15 @@ gps_data = {
     "satellites": "--"
     }
 target_cordinate = (0.0, 0.0, 0.0)
+
+USE_SIGNED_ANGLE = True
 def adc_to_angle(adc_value):
     # Перетворення значення ADC у кут (0°–360°)
     angle = (adc_value / ADC_MAX) * ANGLE_MAX
-
     # Перетворення в діапазон -180° до 180°
-    #if angle > 180:
-        #angle -= 360
-
+    if USE_SIGNED_ANGLE and angle > 180:
+        angle -= 360
+        print("angle", angle)
     return round(angle)
 
 def read_adc_and_convert():
@@ -127,8 +132,9 @@ blink = False
 last_blink_time = time.time()
 blink_interval = 0.5
 
-cameras = sorted(glob.glob("/dev/v4l/by-id/*-video-index0"))
-assert len(cameras) >= 2
+cameras = sorted(glob.glob("/dev/video[0,2]"))
+#assert len(cameras) >= 2
+print(len(cameras))
 def open_cam(dev):
     cap = cv2.VideoCapture(dev)  # бекенд v4l2
     if not cap.isOpened():
@@ -144,6 +150,20 @@ ret, frame = cap.read()
 if not cap.isOpened():
     print("Error: Камера не відкрилася.")
     exit()
+
+def switch_camera():
+    global cap, active_idx, camera_select, cameras, menu_active
+    cap.release()
+    active_idx += 1
+    if active_idx > 1:
+        active_idx = 0
+    cap = open_cam(os.path.realpath(cameras[active_idx]))
+    camera_select += 1
+    if camera_select > 1:
+        camera_select = 0
+    menu.disable()
+    menu_active = False
+    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
 
 frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
 frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -287,7 +307,57 @@ def stop_recording():
         recording = False
         print("Запис відео завершено.")
 
-    
+def load_zeros():
+    global az_zero, cor_zero
+    try:
+        with open(ZERO_FILE, "r") as f:
+            d = json.load(f)
+            az_zero = int(d.get("az_zero", 0)) % 360
+            cor_zero = int(d.get("cor_zero", 0)) % 360
+    except Exception:
+        az_zero = 0
+        cor_zero = 0
+
+load_zeros()
+
+def save_zeros():
+    try:
+        with open(ZERO_FILE, "w") as f:
+            json.dump({"az_zero": az_zero, "cor_zero": cor_zero}, f)
+    except Exception as e:
+        print(f"save_zeros error: {e}")
+
+def norm360(x: float) -> int:
+    x = x % 360
+    if x < 0: x += 360
+    return int(round(x))
+
+def norm180(x: float) -> int:
+    x = (x + 180) % 360 - 180
+    if abs(x - 180) < 1e-9:
+        x = 180
+    return int(round(x))
+
+def zero_az():
+    global az_zero, smoothed_azimuth
+    az_zero = int(round(smoothed_azimuth)) if smoothed_azimuth is not None else azimuth
+    az_zero %= 360
+    save_zeros()
+    menu.disable()
+    menu_active = False
+    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+    print(f"Az zero set to {az_zero}")
+
+def zero_cor():
+    global cor_zero, smoothed_course
+    cor_zero = int(round(smoothed_course)) if smoothed_course is not None else course
+    cor_zero %= 360
+    save_zeros()
+    menu.disable()
+    menu_active = False
+    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+    print(f"El zero set to {cor_zero}")
+
 # Функція для малювання курсу з підлаштуванням
 def draw_course(surface, course, screen_width):
     bar_height = 80  # Висота смуги шкали
@@ -584,11 +654,40 @@ def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
     
     return lat2, lon2, alt2
 
+
+measured_distance = "--"
+
+async def read_lidar():
+    global measured_distance
+    while True:
+        frame = bytes([0x55, 0x02, 0x02, 0x20, 0x00, 0x75])
+        ser_gps.write(frame)
+        if ser_gps.in_waiting < 11:
+            await asyncio.sleep(0.1)
+            continue
+        await asyncio.sleep(0.1)
+        response = ser_gps.read(11)
+        func_code = response[1]
+        print("func_code",func_code)
+        flag = response[3]
+        if func_code != 0x02:
+            continue
+        distance_raw = (response[4] << 16) | (response[5] << 8) | response[6]
+        measured_distance = distance_raw / 10
+        print(f"Distance:{measured_distance}")
+        
+        #measured_distance = "--"
+    await asyncio.sleep(1.0)
+ 
+    
 menu = pygame_menu.Menu('Головне Меню', 400, 300, theme=pygame_menu.themes.THEME_DARK)
 menu_items = [
     menu.add.button('Рух каліматора', toggle_aim_adjust_mode),
     menu.add.button('Зміна каліматора', change_reticle),
+    menu.add.button('Перемикання камери', switch_camera),
     menu.add.button('Запис відео', toggle_recording_mode),
+    menu.add.button('Виставити 0(Az)', zero_az),
+    menu.add.button('Виставити 0(El)', zero_cor),
     menu.add.button('Закрити меню', exit_menu)
 ]
 
@@ -704,7 +803,10 @@ async def main_loop():
                 screen.fill((0,0,0))
                 #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
                 current_azimuth, current_course = read_adc_and_convert()
-                
+                azimuth_to_show = norm180(current_azimuth - az_zero)
+                course_to_show = norm180(current_course - cor_zero)
+                print("azimuth_to_show", azimuth_to_show)
+                print("az_zero", az_zero)
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
                 else:
@@ -736,13 +838,14 @@ async def main_loop():
                 screen.blit(reticle, (reticle_x, reticle_y))
                 #print("reticle_x",reticle_x)
                 #print("reticle_y",reticle_y)
-    
+                print("measured_distance", measured_distance)
+                draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,measured_distance,"D",font)
                 #draw_course(screen, azimuth, screen_size[0])
                 #draw_azimuth(screen, course, screen_size[0], screen_size[1])
                 #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
                 #draw_datetime(screen, screen.get_width()// 70, 10, font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//2, azimuth, "Az", font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//3, course, "El", font)
+                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//2, azimuth_to_show, "Az", font)
+                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//3, course_to_show, "El", font)
                 draw_camera_select(screen, screen.get_width()// 70, 10, camera_select, font, color=(50,255,50))
                 draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
@@ -792,13 +895,13 @@ async def main_loop():
                 frame_copy = frame.copy()
     #frame_surface = pygame.surfarray.make_surface(processed_frame)
                           
-
+        
         pygame.display.flip()
         await asyncio.sleep(0.01)  # Запобігає високому завантаженню CPU
     
 async def main():
     #await asyncio.gather(main_loop(), read_gps())
-    await asyncio.gather(main_loop())
+    await asyncio.gather(main_loop(), read_lidar())
 
 
 # Відображення логотипу на білому фоні перед стартом
@@ -815,7 +918,7 @@ speed = 5
     
 
 asyncio.run(main())
-
+save_zeros()
 gps_coordinates = None
 cap.release()
 if video_writer:
