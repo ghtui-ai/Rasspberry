@@ -77,8 +77,14 @@ ADC_MAX = 4095  # Максимальне значення ADC
 ANGLE_MAX = 360  # Максимальний кут у градусах
 
 GPS_PORT = "/dev/ttyAMA0"  #Будемо використовувати змінні с GPS для дальноміра
-GPS_BAUDRATE = 115200
+GPS_BAUDRATE = 38400
 ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=1.0)
+
+#ser = serial.Serial(
+    #port="/dev/ttyUSB0",
+    #baudrate=38400,
+    #timeout=1
+#)
 
 global frame
 
@@ -685,26 +691,35 @@ def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
 
 measured_distance = "--"
 
-async def read_lidar():
+continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
+
+# Команда зупинки вимірювань
+stop_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
+
+def start_continuous():
+    ser_gps.write(continuous_cmd)
+
+def stop_continuous():
+    ser_gps.write(stop_cmd)
+
+async def read_distance():
     global measured_distance
+    #start_continuous()
+    
     while True:
-        frame = bytes([0x55, 0x02, 0x02, 0x20, 0x00, 0x75])
-        ser_gps.write(frame)
-        if ser_gps.in_waiting < 11:
+        continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
+        ser_gps.write(continuous_cmd)
+        if ser_gps.in_waiting < 15:
             await asyncio.sleep(0.1)
             continue
-        await asyncio.sleep(0.1)
-        response = ser_gps.read(11)
-        func_code = response[1]
-        print("func_code",func_code)
-        flag = response[3]
-        if func_code != 0x02:
-            continue
-        distance_raw = (response[4] << 16) | (response[5] << 8) | response[6]
-        measured_distance = distance_raw / 10
-        print(f"Distance:{measured_distance}")
+        data = ser_gps.read(15)
+        high = data[2]
+        low  = data[3]
         
-        #measured_distance = "--"
+        measured_distance = (high << 8) | low
+        #if measured_distance > 4000:
+            #measured_distance = "--"
+        f"Measured distance: {measured_distance}"
     await asyncio.sleep(1.0)
  
     
@@ -721,8 +736,6 @@ menu_items = [
 
 
 selected_index = 0
-
-
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
@@ -930,7 +943,7 @@ async def main_loop():
     
 async def main():
     #await asyncio.gather(main_loop(), read_gps())
-    await asyncio.gather(main_loop(), read_lidar())
+    await asyncio.gather(main_loop(), read_distance())
 
 
 # Відображення логотипу на білому фоні перед стартом
@@ -954,6 +967,6 @@ if video_writer:
     video_writer.release()
 pygame.quit()
 GPIO.cleanup()
-send_command("#F")
+#stop_continuous()
 ser.close()
 #stop_recording()
