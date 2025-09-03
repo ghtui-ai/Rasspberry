@@ -46,7 +46,7 @@ GPIO.setmode(GPIO.BCM)
 
 
 current_reticle_index = 0
-reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png"]
+reticle_images = ["/home/raspberry/Desktop/Python_projects/MT2.0/green_reticle_no_background.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle.png", "/home/raspberry/Desktop/Python_projects/MT2.0/reticle_number3.png"]
 reticle_size = (350,350)
 reticle_surfaces = [
     pygame.transform.scale(pygame.image.load(path), reticle_size)
@@ -600,7 +600,7 @@ def choose_reticle_image(callback):
             if file_path:
                 try:
                     new_reticle = pygame.image.load(file_path)
-                    new_reticle = pygame.transform.scale(new_reticle, (250, 250))  # Масштабування до потрібного розміру
+                    new_reticle = pygame.transform.scale(new_reticle, (350, 350))  # Масштабування до потрібного розміру
                     callback(new_reticle)
                 except Exception as e:
                     print(f"Помилка завантаження зображення: {e}")
@@ -715,7 +715,7 @@ menu_items = [
     #menu.add.button('Перемикання камери', switch_camera),
     menu.add.button('Запис відео', toggle_recording_mode),
     menu.add.button('Виставити 0(Az)', zero_az),
-    menu.add.button('Виставити 0(El)', zero_cor),
+    #menu.add.button('Виставити 0(El)', zero_cor),
     menu.add.button('Закрити меню', exit_menu)
 ]
 
@@ -874,7 +874,7 @@ async def main_loop():
                 #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
                 draw_datetime(screen, screen.get_width()// 2.5, screen.get_height()//1.05, font)
                 draw_data_angle(screen, screen.get_width()//7, screen.get_height()//1.05, azimuth_to_show, "Az", font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
+                #draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
                 #draw_camera_select(screen, screen.get_width()// 2.5, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
                 draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
