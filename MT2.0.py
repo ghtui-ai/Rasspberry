@@ -324,14 +324,14 @@ def start_recording():
     ffmpeg_out_path = os.path.join(video_folder, f"{current_time}.mkv")
 
     # Розмір кадру з поточного frame (OpenCV прев'ю вже має перший кадр)
-    h, w = frame.shape[:2]
+    sw, sh = screen.get_size()
 
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "info", "-y",
         # Відео з stdin (rawvideo з OpenCV)
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{sw}x{sh}", "-r", str(FPS), "-i", "-",
         # Аудіо з ALSA (MS2106)
-        "-thread_queue_size", "1024",
+        #"-thread_queue_size", "1024",
         "-f", "alsa", "-ac", "1", "-ar", "48000", "-i", AUDIO_DEV,
         # Кодування / контейнер
         "-map", "0:v:0", "-map", "1:a:0",
@@ -794,8 +794,9 @@ async def main_loop():
                     break
                 if recording and ffmpeg_proc and ffmpeg_proc.stdin:
                     try:
-        # ВАЖЛИВО: кадр має бути C-contiguous BGR24
-                        ffmpeg_proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+                        pixels = pygame.surfarray.array3d(screen)
+                        pixels = np.transpose(pixels, (1, 0, 2))
+                        ffmpeg_proc.stdin.write(pixels.tobytes())
                     except BrokenPipeError:
         # ffmpeg вже завершився — позначимо, що запис зупинено
                         print("[FFmpeg] Broken pipe → stopping recording.")
