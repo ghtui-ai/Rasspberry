@@ -331,7 +331,7 @@ def start_recording():
         # Відео з stdin (rawvideo з OpenCV)
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{sw}x{sh}", "-r", str(FPS), "-i", "-",
         # Аудіо з ALSA (MS2106)
-        #"-thread_queue_size", "1024",
+        "-thread_queue_size", "1024",
         "-f", "alsa", "-ac", "1", "-ar", "48000", "-i", AUDIO_DEV,
         # Кодування / контейнер
         "-map", "0:v:0", "-map", "1:a:0",
