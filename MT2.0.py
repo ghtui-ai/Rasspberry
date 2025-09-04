@@ -301,36 +301,85 @@ def get_usb_mount_path():
 
     return None
 
+ffmpeg_proc = None
+ffmpeg_out_path = None
+VIDEO_DEV = "/dev/video0"   # <- підстав свій
+AUDIO_DEV = "plughw:CARD=CAMERA,DEV=0"        # <- підстав свій
+FF_INPUT_FMT = "mjpeg"      # "mjpeg" або "yuyv422" (див. тест вище)
+FPS = 25
+VIDEO_SIZE = "720x576"
+FFMPEG_LOG = "/home/raspberry/Desktop/Python_projects/MT2.0/ffmpeg_rec.log"
+
 def start_recording():
-    global recording ,video_writer, frame
-    if not recording:
-        usb_path = get_usb_mount_path()
-        if not usb_path:
-            print("USB flash drive not found")
-            usb_path = "/mnt/usbdrive"
-        video_folder = os.path.join(usb_path, "video_archive")
-        os.makedirs(video_folder, exist_ok=True)
-        current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_file = os.path.join(video_folder, f"{current_time}.avi")
-        frame_width, frame_height = frame.shape[:2]
-        fourcc = cv2.VideoWriter_fourcc(*'XVID')
-        video_writer = cv2.VideoWriter(output_file, fourcc, 20.0, (frame_width, frame_height))
-        
-        if not video_writer.isOpened():
-            print("Error: VideoWriter не відкрився.")
-            video_writer = None
-            return False
-        print(f"Запис відео розпочато: {output_file}")
-        recording = True
+    global recording, ffmpeg_proc, ffmpeg_out_path, frame
+
+    if recording:
         return True
+
+    # Куди писати
+    usb_path = get_usb_mount_path() or "/mnt/usbdrive"
+    video_folder = os.path.join(usb_path, "video_archive")
+    os.makedirs(video_folder, exist_ok=True)
+    current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ffmpeg_out_path = os.path.join(video_folder, f"{current_time}.mkv")
+
+    # Розмір кадру з поточного frame (OpenCV прев'ю вже має перший кадр)
+    h, w = frame.shape[:2]
+
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "info", "-y",
+        # Відео з stdin (rawvideo з OpenCV)
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+        # Аудіо з ALSA (MS2106)
+        "-thread_queue_size", "1024",
+        "-f", "alsa", "-ac", "1", "-ar", "48000", "-i", AUDIO_DEV,
+        # Кодування / контейнер
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-tune", "zerolatency",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        ffmpeg_out_path
+    ]
+
+    try:
+        logf = open(FFMPEG_LOG, "w")
+        ffmpeg_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                                       stdout=subprocess.DEVNULL, stderr=logf)
+        recording = True
+        print(f"[FFmpeg] Recording → {ffmpeg_out_path}")
+        return True
+    except Exception as e:
+        print("FFmpeg start error:", e)
+        ffmpeg_proc = None
+        return False
+
 # Функція для зупинки запису
 def stop_recording():
-    global recording,video_writer
-    if recording:
-        video_writer.release()
-        video_writer = None
+   global recording, ffmpeg_proc
+   if not recording:
+        return
+
+   try:
+        if ffmpeg_proc and ffmpeg_proc.stdin:
+            try:
+                ffmpeg_proc.stdin.flush()
+            except Exception:
+                pass
+            try:
+                ffmpeg_proc.stdin.close()   # дуже важливо: інакше контейнер може бути «битим»
+            except Exception:
+                pass
+
+        if ffmpeg_proc:
+            ffmpeg_proc.terminate()
+            try:
+                ffmpeg_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                ffmpeg_proc.kill()
+   finally:
+        ffmpeg_proc = None
         recording = False
-        print("Запис відео завершено.")
+        print("[FFmpeg] Recording stopped.")
 
 def load_zeros():
     global az_zero, cor_zero
@@ -743,6 +792,14 @@ async def main_loop():
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
+                if recording and ffmpeg_proc and ffmpeg_proc.stdin:
+                    try:
+        # ВАЖЛИВО: кадр має бути C-contiguous BGR24
+                        ffmpeg_proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+                    except BrokenPipeError:
+        # ffmpeg вже завершився — позначимо, що запис зупинено
+                        print("[FFmpeg] Broken pipe → stopping recording.")
+                        stop_recording()
                 #if active_idx == 0:
                     #frame_bgr = cv2.flip(frame_bgr, -1)
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
