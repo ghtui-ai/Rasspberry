@@ -119,6 +119,36 @@ def read_adc_and_convert():
     print("adc2", adc2)
     return angle1, angle2
 
+az_prev_raw = None
+az_turns = 0
+el_prev_raw = None
+el_turns = 0
+
+def update_extended_angle(prev_angle, turns, raw_angle):
+    if prev_angle is None:
+        extended = raw_angle
+    else:
+        delta = raw_angle - prev_angle
+        if delta < -180:
+            turns += 1
+        elif delta > 180:
+            turns -= 1
+        extended = raw_angle + turns * 360
+
+    # робимо циклічність по 2160 (тобто % 2160)
+    extended %= 2160
+
+    # переводимо у кут ВАЛА (бо редуктор 1:6)
+    shaft_angle = extended / 6.0
+
+    # нормалізація у діапазон -180…+180
+    signed_val = ((shaft_angle + 180) % 360) - 180
+    signed_val = round(signed_val)
+    
+    if -1 < signed_val < 1:
+        signed_val = 0
+
+    return raw_angle, turns, signed_val, extended
 
 def open_archive_folder(path):
     try:
@@ -369,6 +399,7 @@ def norm180(x: float) -> int:
         x = 180
     return int(round(x))
 
+"""
 def zero_az():
     global az_zero, smoothed_azimuth
     az_zero = int(round(smoothed_azimuth)) if smoothed_azimuth is not None else azimuth
@@ -378,7 +409,17 @@ def zero_az():
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
     print(f"Az zero set to {az_zero}")
+"""
+def zero_az():
+    global az_zero, az_signed
+    az_zero = az_signed
+    save_zeros()
+    menu.disable()
+    menu_active = False
+    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+    print(f"Az zero set to {az_zero}")
 
+"""
 def zero_cor():
     global cor_zero, smoothed_course
     cor_zero = int(round(smoothed_course)) if smoothed_course is not None else course
@@ -388,7 +429,17 @@ def zero_cor():
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
     print(f"El zero set to {cor_zero}")
+"""
 
+def zero_cor():
+    global cor_zero, el_signed
+    cor_zero = el_signed
+    save_zeros()
+    menu.disable()
+    menu_active = False
+    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+    print(f"El zero set to {cor_zero}")
+    
 # Функція для малювання курсу з підлаштуванням
 def draw_course(surface, course, screen_width):
     bar_height = 80  # Висота смуги шкали
@@ -739,7 +790,7 @@ selected_index = 0
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select, az_prev_raw, az_turns, az_signed, az_extended, el_prev_raw, el_turns, el_signed, el_extended
     screen.fill((0, 0, 0))
     while running:
         
@@ -845,10 +896,13 @@ async def main_loop():
                 screen.fill((0,0,0))
                 #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
                 current_azimuth, current_course = read_adc_and_convert()
-                azimuth_to_show = norm180(current_azimuth - az_zero)
-                course_to_show = norm180(current_course - cor_zero)
-                print("azimuth_to_show", azimuth_to_show)
-                print("az_zero", az_zero)
+                az_prev_raw, az_turns, az_signed, az_extended = update_extended_angle(az_prev_raw, az_turns, current_azimuth)
+                el_prev_raw, el_turns, el_signed, el_extended = update_extended_angle(el_prev_raw, el_turns, current_course)
+                
+                azimuth_to_show = norm180(az_signed - az_zero)
+                course_to_show = norm180(el_signed - cor_zero)
+                print("azimuth_to_show", az_signed)
+                print("az_zero", az_signed)
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
                 else:
