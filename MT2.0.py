@@ -77,7 +77,7 @@ ADC_MAX = 4095  # Максимальне значення ADC
 ANGLE_MAX = 360  # Максимальний кут у градусах
 
 GPS_PORT = "/dev/ttyAMA0"  #Будемо використовувати змінні с GPS для дальноміра
-GPS_BAUDRATE = 38400
+GPS_BAUDRATE = 115200
 ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=1.0)
 
 #ser = serial.Serial(
@@ -96,9 +96,24 @@ gps_data = {
     }
 target_cordinate = (0.0, 0.0, 0.0)
 
+az_abs_deg = None
+el_abs_deg = None
+az_prev_raw = None
+el_prev_raw = None
+
+def unwrap(prev_abs, prev_raw, new_raw):
+
+    if prev_abs is None or prev_raw is None:
+        return new_raw
+    delta = new_raw - prev_raw
+    if delta > 180:
+        delta -= 360
+    elif delta < -180:
+        delta += 360
+    return prev_abs + delta
+
 USE_SIGNED_ANGLE = True
 def adc_to_angle(adc_value):
-    # Перетворення значення ADC у кут (0°–360°)
     angle = (adc_value / ADC_MAX) * ANGLE_MAX
     # Перетворення в діапазон -180° до 180°
     if USE_SIGNED_ANGLE and angle > 180:
@@ -119,36 +134,6 @@ def read_adc_and_convert():
     print("adc2", adc2)
     return angle1, angle2
 
-az_prev_raw = None
-az_turns = 0
-el_prev_raw = None
-el_turns = 0
-
-def update_extended_angle(prev_angle, turns, raw_angle):
-    if prev_angle is None:
-        extended = raw_angle
-    else:
-        delta = raw_angle - prev_angle
-        if delta < -180:
-            turns += 1
-        elif delta > 180:
-            turns -= 1
-        extended = raw_angle + turns * 360
-
-    # робимо циклічність по 2160 (тобто % 2160)
-    extended %= 2160
-
-    # переводимо у кут ВАЛА (бо редуктор 1:6)
-    shaft_angle = extended / 6.0
-
-    # нормалізація у діапазон -180…+180
-    signed_val = ((shaft_angle + 180) % 360) - 180
-    signed_val = round(signed_val)
-    
-    if -1 < signed_val < 1:
-        signed_val = 0
-
-    return raw_angle, turns, signed_val, extended
 
 def open_archive_folder(path):
     try:
@@ -168,7 +153,11 @@ blink = False
 last_blink_time = time.time()
 blink_interval = 0.5
 
-cameras = sorted(glob.glob("/dev/video[0,2]"))
+cameras = ["/dev/v4l/by-path/platform-xhci-hcd.1-usb-0:1:1.0-video-index0",
+    "/dev/v4l/by-path/platform-xhci-hcd.0-usb-0:1:1.0-video-index0",]
+#cameras = ["/dev/v4l/by-path/platform-xhci-hcd.0-usb-0:1.4.2:1.0-video-index0",
+    #"/dev/v4l/by-path/platform-xhci-hcd.0-usb-0:1.4.4:1.0-video-index0",]
+cameras = [os.path.realpath(p) for p in cameras]
 #assert len(cameras) >= 2
 print(len(cameras))
 def open_cam(dev):
@@ -177,9 +166,21 @@ def open_cam(dev):
         raise RuntimeError(f"Не вдалось відкрити {dev}")
     return cap
 
+CAMERA_INDEX_FILE = "/home/raspberry/Desktop/Python_projects/thermal/last_camera.json"
+
+def load_last_camera_index(total: int, default: int = 0) -> int:
+    try:
+        with open(CAMERA_INDEX_FILE, "r") as f:
+            idx = int(json.load(f).get("index", default))
+        if 0 <= idx < total:
+            return idx
+    except Exception:
+        pass
+    return default
+
 #cap = open_first_camera()
 active_idx = 0
-cap = open_cam(os.path.realpath(cameras[active_idx]))
+cap = open_cam(cameras[active_idx])
 camera_select = active_idx
 #cap = cv2.VideoCapture(0)
 ret, frame = cap.read()
@@ -187,16 +188,23 @@ if not cap.isOpened():
     print("Error: Камера не відкрилася.")
     exit()
 
+
+def save_last_camera_index(idx: int) -> None:
+    try:
+        with open(CAMERA_INDEX_FILE, "w") as f:
+            json.dump({"index": int(idx)}, f)
+    except Exception as e:
+        print(f"save_last_camera_index error: {e}")
+
 def switch_camera():
     global cap, active_idx, camera_select, cameras, menu_active
     cap.release()
     active_idx += 1
-    if active_idx > 1:
+    if active_idx > len(cameras) - 1:
         active_idx = 0
     cap = open_cam(os.path.realpath(cameras[active_idx]))
-    camera_select += 1
-    if camera_select > 1:
-        camera_select = 0
+    camera_select = active_idx
+    save_last_camera_index(active_idx)
     menu.disable()
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
@@ -399,7 +407,6 @@ def norm180(x: float) -> int:
         x = 180
     return int(round(x))
 
-"""
 def zero_az():
     global az_zero, smoothed_azimuth
     az_zero = int(round(smoothed_azimuth)) if smoothed_azimuth is not None else azimuth
@@ -409,17 +416,7 @@ def zero_az():
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
     print(f"Az zero set to {az_zero}")
-"""
-def zero_az():
-    global az_zero, az_signed
-    az_zero = az_signed
-    save_zeros()
-    menu.disable()
-    menu_active = False
-    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
-    print(f"Az zero set to {az_zero}")
 
-"""
 def zero_cor():
     global cor_zero, smoothed_course
     cor_zero = int(round(smoothed_course)) if smoothed_course is not None else course
@@ -429,17 +426,7 @@ def zero_cor():
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
     print(f"El zero set to {cor_zero}")
-"""
 
-def zero_cor():
-    global cor_zero, el_signed
-    cor_zero = el_signed
-    save_zeros()
-    menu.disable()
-    menu_active = False
-    pygame.event.post(pygame.event.Event(pygame.USEREVENT))
-    print(f"El zero set to {cor_zero}")
-    
 # Функція для малювання курсу з підлаштуванням
 def draw_course(surface, course, screen_width):
     bar_height = 80  # Висота смуги шкали
@@ -742,35 +729,28 @@ def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
 
 measured_distance = "--"
 
-continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
 
-# Команда зупинки вимірювань
-stop_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
 
-def start_continuous():
-    ser_gps.write(continuous_cmd)
-
-def stop_continuous():
-    ser_gps.write(stop_cmd)
-
-async def read_distance():
+async def read_lidar():
     global measured_distance
-    #start_continuous()
-    
     while True:
-        continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
-        ser_gps.write(continuous_cmd)
-        if ser_gps.in_waiting < 15:
+        frame = bytes([0x55, 0x02, 0x02, 0x20, 0x00, 0x75])
+        ser_gps.write(frame)
+        if ser_gps.in_waiting < 11:
             await asyncio.sleep(0.1)
             continue
-        data = ser_gps.read(15)
-        high = data[2]
-        low  = data[3]
+        await asyncio.sleep(0.1)
+        response = ser_gps.read(11)
+        func_code = response[1]
+        print("func_code",func_code)
+        flag = response[3]
+        if func_code != 0x02:
+            continue
+        distance_raw = (response[4] << 16) | (response[5] << 8) | response[6]
+        measured_distance = distance_raw / 10
+        print(f"Distance:{measured_distance}")
         
-        measured_distance = (high << 8) | low
-        #if measured_distance > 4000:
-            #measured_distance = "--"
-        f"Measured distance: {measured_distance}"
+        #measured_distance = "--"
     await asyncio.sleep(1.0)
  
     
@@ -790,7 +770,7 @@ selected_index = 0
 
 async def main_loop():
     """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select, az_prev_raw, az_turns, az_signed, az_extended, el_prev_raw, el_turns, el_signed, el_extended
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select, az_abs_deg, el_abs_deg, az_prev_raw, el_prev_raw
     screen.fill((0, 0, 0))
     while running:
         
@@ -808,6 +788,8 @@ async def main_loop():
                     print("Кадри не зчитуються.")
                     break
                 if active_idx == 0:
+                    frame_bgr = cv2.flip(frame_bgr, -1)
+                if active_idx == 1:
                     frame_bgr = cv2.flip(frame_bgr, -1)
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
@@ -896,13 +878,10 @@ async def main_loop():
                 screen.fill((0,0,0))
                 #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
                 current_azimuth, current_course = read_adc_and_convert()
-                az_prev_raw, az_turns, az_signed, az_extended = update_extended_angle(az_prev_raw, az_turns, current_azimuth)
-                el_prev_raw, el_turns, el_signed, el_extended = update_extended_angle(el_prev_raw, el_turns, current_course)
-                
-                azimuth_to_show = norm180(az_signed - az_zero)
-                course_to_show = norm180(el_signed - cor_zero)
-                print("azimuth_to_show", az_signed)
-                print("az_zero", az_signed)
+                azimuth_to_show = norm180(current_azimuth - az_zero)
+                course_to_show = norm180(current_course - cor_zero)
+                print("azimuth_to_show", azimuth_to_show)
+                print("az_zero", az_zero)
                 if smoothed_azimuth is None:
                     smoothed_azimuth = current_azimuth
                 else:
@@ -935,14 +914,14 @@ async def main_loop():
                 #print("reticle_x",reticle_x)
                 #print("reticle_y",reticle_y)
                 print("measured_distance", measured_distance)
-                draw_current_distance(screen,screen.get_width()//3.5,screen.get_height()//1.05,measured_distance,"D",font)
+                draw_current_distance(screen,screen.get_width()//3.7,screen.get_height()//1.05,measured_distance,"D",font)
                 #draw_course(screen, azimuth, screen_size[0])
                 #draw_azimuth(screen, course, screen_size[0], screen_size[1])
                 #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
-                draw_datetime(screen, screen.get_width()// 1.6, screen.get_height()//1.05, font)
+                draw_datetime(screen, screen.get_width()// 1.4, screen.get_height()//1.05, font)
                 draw_data_angle(screen, screen.get_width()//7, screen.get_height()//1.05, azimuth_to_show, "Az", font)
                 draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
-                draw_camera_select(screen, screen.get_width()// 2.5, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
+                draw_camera_select(screen, screen.get_width()// 2.2, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
                 draw_rec_indicator(screen, screen.get_width() - 100, 30)
                 #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
                 #draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
@@ -997,7 +976,7 @@ async def main_loop():
     
 async def main():
     #await asyncio.gather(main_loop(), read_gps())
-    await asyncio.gather(main_loop(), read_distance())
+    await asyncio.gather(main_loop(), read_lidar())
 
 
 # Відображення логотипу на білому фоні перед стартом
