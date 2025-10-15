@@ -168,8 +168,10 @@ blink = False
 last_blink_time = time.time()
 blink_interval = 0.5
 
-cameras = sorted(glob.glob("/dev/video[0,2]"))
+cameras = ["/dev/v4l/by-path/platform-xhci-hcd.1-usb-0:1:1.0-video-index0",
+    "/dev/v4l/by-path/platform-xhci-hcd.0-usb-0:1:1.0-video-index0",]
 #assert len(cameras) >= 2
+cameras = [os.path.realpath(p) for p in cameras]
 print(len(cameras))
 def open_cam(dev):
     cap = cv2.VideoCapture(dev)  # бекенд v4l2
@@ -177,6 +179,16 @@ def open_cam(dev):
         raise RuntimeError(f"Не вдалось відкрити {dev}")
     return cap
 
+CAMERA_INDEX_FILE = "/home/raspberry/Desktop/Python_projects/thermal/last_camera.json"
+def load_last_camera_index(total: int, default: int = 0) -> int:
+    try:
+        with open(CAMERA_INDEX_FILE, "r") as f:
+            idx = int(json.load(f).get("index", default))
+        if 0 <= idx < total:
+            return idx
+    except Exception:
+        pass
+    return default
 #cap = open_first_camera()
 active_idx = 0
 cap = open_cam(os.path.realpath(cameras[active_idx]))
@@ -187,16 +199,22 @@ if not cap.isOpened():
     print("Error: Камера не відкрилася.")
     exit()
 
+def save_last_camera_index(idx: int) -> None:
+    try:
+        with open(CAMERA_INDEX_FILE, "w") as f:
+            json.dump({"index": int(idx)}, f)
+    except Exception as e:
+        print(f"save_last_camera_index error: {e}")
+        
 def switch_camera():
     global cap, active_idx, camera_select, cameras, menu_active
     cap.release()
     active_idx += 1
-    if active_idx > 1:
+    if active_idx > len(cameras) - 1:
         active_idx = 0
     cap = open_cam(os.path.realpath(cameras[active_idx]))
-    camera_select += 1
-    if camera_select > 1:
-        camera_select = 0
+    camera_select = active_idx
+    save_last_camera_index(active_idx)
     menu.disable()
     menu_active = False
     pygame.event.post(pygame.event.Event(pygame.USEREVENT))
@@ -807,8 +825,11 @@ async def main_loop():
                 if not ret:
                     print("Кадри не зчитуються.")
                     break
-                if active_idx == 0:
+                #if active_idx == 0:
+                    #frame_bgr = cv2.flip(frame_bgr, -1)
+                if active_idx == 1:
                     frame_bgr = cv2.flip(frame_bgr, -1)
+                    frame_bgr = np.rot90(frame_bgr)
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 frame = np.rot90(frame_bgr)  
