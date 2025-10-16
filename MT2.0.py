@@ -77,7 +77,7 @@ ADC_MAX = 4095  # Максимальне значення ADC
 ANGLE_MAX = 360  # Максимальний кут у градусах
 
 GPS_PORT = "/dev/ttyAMA0"  #Будемо використовувати змінні с GPS для дальноміра
-GPS_BAUDRATE = 115200
+GPS_BAUDRATE = 38400
 ser_gps = serial.Serial(GPS_PORT, GPS_BAUDRATE, timeout=1.0)
 
 #ser = serial.Serial(
@@ -161,12 +161,31 @@ cameras = [os.path.realpath(p) for p in cameras]
 #assert len(cameras) >= 2
 print(len(cameras))
 def open_cam(dev):
-    cap = cv2.VideoCapture(dev)  # бекенд v4l2
+    # Параметри як у USB_Camera_Test
+    CAM_W, CAM_H, CAM_FPS = 640, 512, 30
+    cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
     if not cap.isOpened():
         raise RuntimeError(f"Не вдалось відкрити {dev}")
+    # Важливо: спочатку розмір, потім FPS і FOURCC
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_W)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_H)
+    cap.set(cv2.CAP_PROP_FPS, CAM_FPS)
+    # Просимо саме YUYV (YUY2)
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'YUYV'))
+    # Дозволяємо автоконвертацію у BGR (OpenCV сам перетворює YUYV->BGR)
+    cap.set(cv2.CAP_PROP_CONVERT_RGB, 1)
+    # Опційно: мінімальна латентність
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    # Діагностика
+    try:
+        print("FOURCC=", cap.get(cv2.CAP_PROP_FOURCC),
+              "W=", cap.get(cv2.CAP_PROP_FRAME_WIDTH),
+              "H=", cap.get(cv2.CAP_PROP_FRAME_HEIGHT),
+              "FPS=", cap.get(cv2.CAP_PROP_FPS))
+    except Exception:
+        pass
     return cap
-
-CAMERA_INDEX_FILE = "/home/raspberry/Desktop/Python_projects/thermal/last_camera.json"
+capCAMERA_INDEX_FILE = "/home/raspberry/Desktop/Python_projects/thermal/last_camera.json"
 
 def load_last_camera_index(total: int, default: int = 0) -> int:
     try:
@@ -356,9 +375,13 @@ def start_recording():
         os.makedirs(video_folder, exist_ok=True)
         current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
         output_file = os.path.join(video_folder, f"{current_time}.avi")
-        frame_width, frame_height = frame.shape[:2]
+        if isinstance(frame, np.ndarray):
+            h, w = frame.shape[:2]
+        else:
+            # Запасний варіант: спробувати зчитати поточну картинку з екрана Pygame
+            w, h = screen.get_size()
         fourcc = cv2.VideoWriter_fourcc(*'XVID')
-        video_writer = cv2.VideoWriter(output_file, fourcc, 20.0, (frame_width, frame_height))
+        video_writer = cv2.VideoWriter(output_file, fourcc, 20.0, (w, h))
         
         if not video_writer.isOpened():
             print("Error: VideoWriter не відкрився.")
@@ -729,28 +752,35 @@ def calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
 
 measured_distance = "--"
 
+continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
 
+# Команда зупинки вимірювань
+stop_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
 
-async def read_lidar():
+def start_continuous():
+    ser_gps.write(continuous_cmd)
+
+def stop_continuous():
+    ser_gps.write(stop_cmd)
+
+async def read_distance():
     global measured_distance
+    #start_continuous()
+    
     while True:
-        frame = bytes([0x55, 0x02, 0x02, 0x20, 0x00, 0x75])
-        ser_gps.write(frame)
-        if ser_gps.in_waiting < 11:
+        continuous_cmd = bytes([0x55, 0xF3, 0x06, 0x00, 0xF5, 0xAA])
+        ser_gps.write(continuous_cmd)
+        if ser_gps.in_waiting < 15:
             await asyncio.sleep(0.1)
             continue
-        await asyncio.sleep(0.1)
-        response = ser_gps.read(11)
-        func_code = response[1]
-        print("func_code",func_code)
-        flag = response[3]
-        if func_code != 0x02:
-            continue
-        distance_raw = (response[4] << 16) | (response[5] << 8) | response[6]
-        measured_distance = distance_raw / 10
-        print(f"Distance:{measured_distance}")
+        data = ser_gps.read(15)
+        high = data[2]
+        low  = data[3]
         
-        #measured_distance = "--"
+        measured_distance = (high << 8) | low
+        if measured_distance > 4000:
+            measured_distance = "--"
+        f"Measured distance: {measured_distance}"
     await asyncio.sleep(1.0)
  
     
@@ -769,214 +799,156 @@ menu_items = [
 selected_index = 0
 
 async def main_loop():
-    """ Основний цикл з main_prototype_MT2.0.py (перенесений в async) """
-    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_azimuth, smoothed_course, reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance, gps_data, lat, lon, alt, target_lat, target_lon, target_alt, aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select, az_abs_deg, el_abs_deg, az_prev_raw, el_prev_raw
+    """ Основний цикл: стабільна інтеграція USB_Camera_Test у відеопотік Pygame """
+    global running, screen, last_blink_time, blink, smoothed_azimuth, smoothed_course
+    global reticle_x, reticle_y, screen_size, recording, menu_active, measured_distance
+    global aim_adjust_mode, recording_mode, active_idx, open_cam, cap, cameras, camera_select
+    global az_abs_deg, el_abs_deg, az_prev_raw, el_prev_raw, frame, selected_index
+
     screen.fill((0, 0, 0))
+
     while running:
-        
         if menu_active:
             try:
                 if menu.is_enabled():
                     menu.update(pygame.event.get())
                     menu.draw(screen)
-            except RuntimeError as e:
+            except RuntimeError:
                 menu_active = False
         else:
-                #screen.fill((0, 0, 0))
-                ret, frame_bgr = cap.read()
-                if not ret:
-                    print("Кадри не зчитуються.")
-                    break
-                if active_idx == 0:
-                    frame_bgr = cv2.flip(frame_bgr, -1)
-                if active_idx == 1:
-                    frame_bgr = cv2.flip(frame_bgr, -1)
-                frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                frame = np.rot90(frame_bgr)  
-                frame_surface = pygame.surfarray.make_surface(frame)
-                frame_surface = pygame.transform.scale(frame_surface, screen.get_size())
-                screen.blit(frame_surface, (0, 0))
-                screen.blit(reticle, (reticle_x, reticle_y))
-                current_time = time.time()
-                if current_time - last_blink_time >= blink_interval:
-                    blink = not blink
-                    last_blink_time = current_time
-                for event in pygame.event.get():
-                    
-                    if event.type == pygame.QUIT:
+            # --- 1) Зчитування кадру (BGR завдяки CAP_PROP_CONVERT_RGB=1) ---
+            ok, frame_bgr = cap.read()
+            if not ok:
+                print("Кадри не зчитуються.")
+                break
+
+            # Локальні орієнтації камер
+            if active_idx in (0, 1):
+                frame_bgr = cv2.flip(frame_bgr, -1)
+
+            # --- 2) Обертання + конвертація для Pygame ---
+            disp_bgr = np.rot90(frame_bgr)
+            disp_rgb = cv2.cvtColor(disp_bgr, cv2.COLOR_BGR2RGB)
+
+            # ОНОВЛЮЄМО frame ДЛЯ ЗАПИСУ (RGB)
+            frame = disp_rgb
+
+            # Малюємо відео
+            frame_surface = pygame.surfarray.make_surface(disp_rgb)
+            frame_surface = pygame.transform.scale(frame_surface, screen.get_size())
+            screen.blit(frame_surface, (0, 0))
+
+            # Приціл
+            screen.blit(reticle, (reticle_x, reticle_y))
+
+            # --- 3) Події ---
+            current_time = time.time()
+            if current_time - last_blink_time >= blink_interval:
+                blink = not blink
+                last_blink_time = current_time
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    save_reticle_position(reticle_x, reticle_y)
+                    running = False
+                elif event.type == pygame.VIDEORESIZE:
+                    screen_size = (event.w, event.h)
+                    screen = pygame.display.set_mode(screen_size, pygame.RESIZABLE)
+                    print(f"Розмір екрана змінено: {screen_size}")
+                elif event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_RETURN:
+                        menu_active = not menu_active
+                        if menu_active:
+                            menu.enable()
+                        else:
+                            menu.disable()
+                    elif event.key == pygame.K_1:
+                        cap.release()
+                        active_idx = 0
+                        cap = open_cam(os.path.realpath(cameras[active_idx]))
+                        camera_select = 0
+                    elif event.key == pygame.K_2:
+                        cap.release()
+                        active_idx = 1
+                        cap = open_cam(os.path.realpath(cameras[active_idx]))
+                        camera_select = 1
+                    elif event.key == pygame.K_DOWN:
+                        selected_index = (selected_index + 1) % len(menu_items)
+                        menu.select_widget(menu_items[selected_index])
+                    elif event.key == pygame.K_UP:
+                        selected_index = (selected_index - 1) % len(menu_items)
+                        menu.select_widget(menu_items[selected_index])
+                    elif event.key == pygame.K_ESCAPE:
                         save_reticle_position(reticle_x, reticle_y)
                         running = False
-                    elif event.type == pygame.VIDEORESIZE:
-                        screen_size = (event.w, event.h)
-                        screen = pygame.display.set_mode(screen_size, pygame.RESIZABLE)
-                        print(f"Розмір екрана змінено: {screen_size}")
-                    
-                    elif event.type == pygame.KEYDOWN:
-                       if event.key == pygame.K_RETURN:
-                            menu_active = not menu_active
-                            if menu_active:
-                                menu.enable()  # Відкриваємо меню
-                            else:
-                                menu.disable()  # Закриваємо меню
-                       elif event.key == pygame.K_1:
-                            cap.release()
-                            active_idx = 0
-                            cap = open_cam(os.path.realpath(cameras[active_idx]))
-                            camera_select = 0
-                       elif event.key == pygame.K_2:
-                            cap.release()
-                            active_idx = 1
-                            cap = open_cam(os.path.realpath(cameras[active_idx]))
-                            camera_select = 1
-                                
-                    elif event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_DOWN:
-                            selected_index = (selected_index + 1) % len(menu_items)
-                            menu.select_widget(menu_items[selected_index])  # Переміщаємося вниз по меню
-                        elif event.key == pygame.K_UP:
-                            selected_index = (selected_index - 1) % len(menu_items)
-                            menu.select_widget(menu_items[selected_index])  # Переміщаємося вгору по меню
-                            
-                        else:
-                            if event.key == pygame.K_RETURN:
-                                menu_active = not menu_active
-                            elif event.key == pygame.K_ESCAPE:
-                                save_reticle_position(reticle_x, reticle_y)
-                                running = False
 
-                if aim_adjust_mode:
-                            #print("Режим налаштування прицілу увімкнено")
-                            
-                            keys = pygame.key.get_pressed()
-                            if keys[pygame.K_UP]:
-                            #if event.key == pygame.K_UP:
-                                reticle_y = max(reticle_y - step, 0)
-                            if keys[pygame.K_DOWN]:
-                            #elif event.key == pygame.K_DOWN:
-                                reticle_y = min(reticle_y + step, screen.get_height() - reticle.get_height())
-                            if keys[pygame.K_LEFT]:
-                            #elif event.key == pygame.K_LEFT:
-                                reticle_x = max(reticle_x - step, 0)
-                            if keys[pygame.K_RIGHT]:
-                            #elif event.key == pygame.K_RIGHT:
-                                reticle_x = min(reticle_x + step, screen.get_width() - reticle.get_width())
-                
-                if menu_active and aim_adjust_mode:
-                    aim_adjust_mode = False
-                    save_reticle_position(reticle_x, reticle_y)
-                    print(f"Force save raticle position")
-                    menu_active = False
-                if menu_active and recording_mode:
-                    recording_mode = False
-                    menu_active = False
-                if recording_mode:
-                    start_recording()
-                if not recording_mode:
-                    stop_recording()
-      
-                screen.fill((0,0,0))
-                #current_azimuth, current_course, battery_voltage = read_adc_and_convert()
-                current_azimuth, current_course = read_adc_and_convert()
-                azimuth_to_show = norm180(current_azimuth - az_zero)
-                course_to_show = norm180(current_course - cor_zero)
-                print("azimuth_to_show", azimuth_to_show)
-                print("az_zero", az_zero)
-                if smoothed_azimuth is None:
-                    smoothed_azimuth = current_azimuth
-                else:
-                    smoothed_azimuth = 0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth
-                    #smoothed_azimuth = (0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth)*1.5
-                azimuth = current_azimuth
-                if smoothed_course is None:
-                    smoothed_course = current_course
-                else:
-                    smoothed_course = 0.1 * current_course + (1 - 0.1) * smoothed_course
-                course = current_course
-                #rint("course", course)
-                #print("azimuth", azimuth)
-                #font = pygame.font.SysFont("Arial", 24)
-                #text = font.render(f"{measured_distance}", True, (255, 255, 255))
-                #screen.blit(text, (800, 800))
-            
-                
-                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                frame = cv2.flip(frame, 0)
-                frame = np.rot90(frame, k=0)
-                frame_surface = pygame.surfarray.make_surface(frame)
-                frame_surface = pygame.transform.scale(frame_surface, screen.get_size())
-    #screen.blit(frame_surface, (0,40))
-                screen.blit(frame_surface, (0,0))
-    
-    # Накладання прицільної сітки
-    
-                screen.blit(reticle, (reticle_x, reticle_y))
-                #print("reticle_x",reticle_x)
-                #print("reticle_y",reticle_y)
-                print("measured_distance", measured_distance)
-                draw_current_distance(screen,screen.get_width()//3.7,screen.get_height()//1.05,measured_distance,"D",font)
-                #draw_course(screen, azimuth, screen_size[0])
-                #draw_azimuth(screen, course, screen_size[0], screen_size[1])
-                #draw_current_distance(screen,screen.get_width()//1.5,screen.get_height()//1.05,1696,"D",font)
-                draw_datetime(screen, screen.get_width()// 1.4, screen.get_height()//1.05, font)
-                draw_data_angle(screen, screen.get_width()//7, screen.get_height()//1.05, azimuth_to_show, "Az", font)
-                draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
-                draw_camera_select(screen, screen.get_width()// 2.2, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
-                draw_rec_indicator(screen, screen.get_width() - 100, 30)
-                #draw_gps(screen, screen.get_width()//70, screen.get_height()//1.05, font, gps_data)
-                #draw_sea_height(screen, screen.get_width()//7, screen.get_height()//1.05, font, gps_data)
-                #draw_satellites(screen, screen.get_width()//7, screen.get_height()//1.02, font, gps_data)
-                #try:
-                    #lat1 = float(gps_data['latitude'])
-                    #lon1 = float(gps_data['longitude'])
-                    #alt1 = float(gps_data['altitude'])
-                    #distance = 2000
-                    #azimuth = 60
-                    #elevation = 25
-    
-    # Обчислюємо координати цілі, якщо дані валідні
-                    #target_coords = calculate_target_coordinates(lat1, lon1, alt1, distance, azimuth, elevation)
-                    #draw_target_cordinate(screen, screen.get_width()//1.3, screen.get_height()//1.08, font, target_coords)
-                    #print(f"GPS_target: {target_coords}")
-                    #print(f"GPS: {gps_data}")
-                #except ValueError:
-                    #print("Waiting for valid GPS data...")
-    # Запис відео
-                if recording and video_writer:
-                    correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            if aim_adjust_mode:
+                keys = pygame.key.get_pressed()
+                if keys[pygame.K_UP]:
+                    reticle_y = max(reticle_y - step, 0)
+                if keys[pygame.K_DOWN]:
+                    reticle_y = min(reticle_y + step, screen.get_height() - reticle.get_height())
+                if keys[pygame.K_LEFT]:
+                    reticle_x = max(reticle_x - step, 0)
+                if keys[pygame.K_RIGHT]:
+                    reticle_x = min(reticle_x + step, screen.get_width() - reticle.get_width())
+
+            if menu_active and aim_adjust_mode:
+                aim_adjust_mode = False
+                save_reticle_position(reticle_x, reticle_y)
+                print("Force save reticle position")
+                menu_active = False
+            if menu_active and recording_mode:
+                recording_mode = False
+                menu_active = False
+
+            if recording_mode:
+                start_recording()
+            else:
+                stop_recording()
+
+            # --- 4) Телеметрія/дані ---
+            current_azimuth, current_course = read_adc_and_convert()
+            azimuth_to_show = norm180(current_azimuth - az_zero)
+            course_to_show = norm180(current_course - cor_zero)
+
+            if smoothed_azimuth is None:
+                smoothed_azimuth = current_azimuth
+            else:
+                smoothed_azimuth = 0.1 * current_azimuth + (1 - 0.1) * smoothed_azimuth
+
+            if smoothed_course is None:
+                smoothed_course = current_course
+            else:
+                smoothed_course = 0.1 * current_course + (1 - 0.1) * smoothed_course
+
+            # Оверлеї
+            draw_current_distance(screen, screen.get_width()//3.7, screen.get_height()//1.05, measured_distance, "D", font)
+            draw_datetime(screen, screen.get_width()//1.4, screen.get_height()//1.05, font)
+            draw_data_angle(screen, screen.get_width()//7,  screen.get_height()//1.05, azimuth_to_show, "Az", font)
+            draw_data_angle(screen, screen.get_width()//70, screen.get_height()//1.05, course_to_show, "El", font)
+            draw_camera_select(screen, screen.get_width()//2.2, screen.get_height()//1.05, camera_select, font, color=(50,255,50))
+            draw_rec_indicator(screen, screen.get_width() - 100, 30)
+
+            # --- 5) Запис відео (беремо RGB кадр і конвертуємо в BGR) ---
+            if recording and video_writer is not None and isinstance(frame, np.ndarray):
+                correct_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+                try:
                     video_writer.write(correct_frame)
-       
+                except Exception as e:
+                    print(f"Video write error: {e}")
 
-    # Меню кнопок
-                for button in buttons:
-        
-                    button["rect"].update(button["rect"].x, screen_size[1] - 50, button["rect"].width, button["rect"].height)
-                    draw_button(screen, button, active=recording and button["action"] == "record", blink=blink)
-    
-                #battery_percentage = calculate_battery_percentage(battery_voltage, 0.0, 3.3)
-                #print("battery_percentage", battery_percentage)
-    # Малювання індикатора батареї
-                screen_width, screen_height = screen.get_size()
-                #draw_battery_status(screen, battery_percentage, screen_width, screen_height)                                 
-    
-                if not isinstance(frame,np.ndarray):
-                    print("Error: frame is not np.ndarray")
-                if frame is None:
-                    print("Error: frame is None")
-                elif len(frame.shape) != 3:
-                    print(f"Error: frame has wrong length {frame.shape}.")
-    
-    
-                frame_copy = frame.copy()
-    #frame_surface = pygame.surfarray.make_surface(processed_frame)
-                          
-        
+            # Кнопки (якщо використовуються)
+            for button in buttons:
+                button["rect"].update(button["rect"].x, screen_size[1] - 50, button["rect"].width, button["rect"].height)
+                draw_button(screen, button, active=recording and button.get("action") == "record", blink=blink)
+
         pygame.display.flip()
-        await asyncio.sleep(0.01)  # Запобігає високому завантаженню CPU
-    
+        await asyncio.sleep(0.01)
+
 async def main():
     #await asyncio.gather(main_loop(), read_gps())
-    await asyncio.gather(main_loop(), read_lidar())
+    await asyncio.gather(main_loop(), read_distance())
 
 
 # Відображення логотипу на білому фоні перед стартом
